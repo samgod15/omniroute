@@ -48,6 +48,16 @@
   const scrollBottomBtn = document.getElementById('scrollBottomBtn');
   const toastContainer = document.getElementById('toastContainer');
 
+  // Voice Mod Elements & State
+  const voiceModeBtn = document.getElementById('voiceModeBtn');
+  const voiceModeLabel = document.getElementById('voiceModeLabel');
+  const voiceInputBtn = document.getElementById('voiceInputBtn');
+  let voiceModeEnabled = localStorage.getItem('claude-web-voice-mode') === 'true';
+  let isListening = false;
+  let recognition = null;
+  let voiceBasePrompt = '';
+  let activeSpeakerBtn = null;
+
   // Attachment elements
   const uploadBtn = document.getElementById('uploadBtn');
   const fileUploadInput = document.getElementById('fileUploadInput');
@@ -113,6 +123,7 @@
   async function init() {
     initTheme();
     initSidebarState();
+    initVoice();
     bindEvents();
     setupTextareaAutoGrow();
     setupDropAndPaste();
@@ -123,6 +134,208 @@
 
     // Check OmniRoute status periodically (every 15s)
     setInterval(checkOmniroute, 15000);
+  }
+
+  // ----------------------------------------------------
+  // Voice Mod System (Speech-to-Text & Text-to-Speech)
+  // ----------------------------------------------------
+  function initVoice() {
+    updateVoiceModeUI();
+    setupSpeechRecognition();
+    if (window.speechSynthesis && window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        try { window.speechSynthesis.getVoices(); } catch (_) {}
+      };
+    }
+  }
+
+  function updateVoiceModeUI() {
+    if (!voiceModeBtn) return;
+    voiceModeBtn.classList.toggle('active', voiceModeEnabled);
+    voiceModeBtn.title = voiceModeEnabled
+      ? 'Voice Mode: Active (Responses will be read aloud automatically)'
+      : 'Toggle Voice Mode (Auto read responses aloud)';
+    if (voiceModeLabel) {
+      voiceModeLabel.textContent = voiceModeEnabled ? 'Voice: On' : 'Voice';
+    }
+  }
+
+  function toggleVoiceMode() {
+    voiceModeEnabled = !voiceModeEnabled;
+    localStorage.setItem('claude-web-voice-mode', String(voiceModeEnabled));
+    updateVoiceModeUI();
+    showToast(voiceModeEnabled ? 'Voice Mode enabled (responses will be read aloud)' : 'Voice Mode disabled');
+    if (!voiceModeEnabled) {
+      stopSpeaking();
+    }
+  }
+
+  function setupSpeechRecognition() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) return;
+
+    try {
+      recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = navigator.language || 'en-US';
+
+      recognition.onstart = () => {
+        isListening = true;
+        if (voiceInputBtn) {
+          voiceInputBtn.classList.add('recording');
+          voiceInputBtn.setAttribute('title', 'Listening... Click to stop (Ctrl+M)');
+        }
+        activeStatusPill.textContent = '🎙️ Listening... speak now';
+        if (statusDot) {
+          statusDot.className = 'status-indicator-dot listening';
+        }
+        showToast('Microphone active. Speak now...', 'info');
+      };
+
+      recognition.onresult = (event) => {
+        let sessionTranscript = '';
+        for (let i = 0; i < event.results.length; ++i) {
+          sessionTranscript += event.results[i][0].transcript;
+        }
+        promptInput.value = voiceBasePrompt + sessionTranscript;
+        promptInput.style.height = 'auto';
+        promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
+      };
+
+      recognition.onerror = (event) => {
+        console.warn('Speech recognition error:', event.error);
+        if (event.error === 'not-allowed') {
+          showToast('Microphone access denied. Please allow microphone in browser.', 'error');
+        } else if (event.error !== 'no-speech') {
+          showToast(`Voice error: ${event.error}`, 'error');
+        }
+        stopListening();
+      };
+
+      recognition.onend = () => {
+        stopListening();
+      };
+    } catch (e) {
+      console.warn('Failed to initialize speech recognition:', e);
+    }
+  }
+
+  function startListening() {
+    if (isRunning) return;
+    if (!recognition) {
+      showToast('Speech recognition not supported in this browser. Please use Chrome or Edge.', 'error');
+      return;
+    }
+    stopSpeaking();
+    voiceBasePrompt = promptInput.value ? (promptInput.value.trim() + ' ') : '';
+    try {
+      recognition.start();
+    } catch (err) {
+      console.warn('Recognition start error:', err);
+    }
+  }
+
+  function stopListening() {
+    isListening = false;
+    if (voiceInputBtn) {
+      voiceInputBtn.classList.remove('recording');
+      voiceInputBtn.setAttribute('title', 'Speech to text (Ctrl+M)');
+    }
+    if (!isRunning) {
+      activeStatusPill.textContent = 'Ready';
+      if (statusDot) statusDot.className = 'status-indicator-dot idle';
+    }
+    if (recognition) {
+      try { recognition.stop(); } catch (_) {}
+    }
+  }
+
+  function toggleListening() {
+    if (isListening) {
+      stopListening();
+      showToast('Voice dictation stopped');
+    } else {
+      startListening();
+    }
+  }
+
+  function cleanTextForSpeech(md) {
+    if (!md) return '';
+    return md
+      .replace(/```[\s\S]*?```/g, ' [code block omitted] ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/<[^>]+>/g, '')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^[\*\-\+]\s+/gm, '')
+      .replace(/^\d+\.\s+/gm, '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/_{1,2}([^_]+)_{1,2}/g, '$1')
+      .replace(/>\s+/g, '')
+      .replace(/https?:\/\/\S+/g, 'link')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function stopSpeaking() {
+    if (window.speechSynthesis) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    if (activeSpeakerBtn) {
+      activeSpeakerBtn.classList.remove('speaking');
+      const span = activeSpeakerBtn.querySelector('span');
+      if (span) span.textContent = 'Read';
+      activeSpeakerBtn = null;
+    }
+  }
+
+  function speakText(rawText, btnElement = null) {
+    if (!window.speechSynthesis) return;
+    stopSpeaking();
+
+    const clean = cleanTextForSpeech(rawText);
+    if (!clean) return;
+
+    try {
+      const utterance = new SpeechSynthesisUtterance(clean);
+      const voices = window.speechSynthesis.getVoices();
+      if (voices && voices.length > 0) {
+        const naturalVoice = voices.find(v => v.lang.startsWith('en') && (v.name.includes('Natural') || v.name.includes('Neural') || v.name.includes('Google') || v.name.includes('Samantha')));
+        if (naturalVoice) utterance.voice = naturalVoice;
+      }
+      utterance.rate = 1.05;
+
+      if (btnElement) {
+        activeSpeakerBtn = btnElement;
+        btnElement.classList.add('speaking');
+        const span = btnElement.querySelector('span');
+        if (span) span.textContent = 'Stop';
+      }
+
+      utterance.onend = utterance.onerror = () => {
+        stopSpeaking();
+      };
+
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.warn('SpeechSynthesis error:', e);
+      stopSpeaking();
+    }
+  }
+
+  function toggleSpeech(text, btnElement) {
+    if (!window.speechSynthesis) {
+      showToast('Speech synthesis not supported in this browser', 'error');
+      return;
+    }
+    if (window.speechSynthesis.speaking && activeSpeakerBtn === btnElement) {
+      stopSpeaking();
+      return;
+    }
+    speakText(text, btnElement);
   }
 
   function initSidebarState() {
@@ -417,6 +630,8 @@
   }
 
   function startNewSession() {
+    stopSpeaking();
+    stopListening();
     closeMobileSidebar();
     currentSessionId = null;
     currentSessionTitle.textContent = 'New Session';
@@ -432,6 +647,8 @@
   }
 
   function clearChatUI() {
+    stopSpeaking();
+    stopListening();
     messagesFeed.innerHTML = '';
   }
 
@@ -798,6 +1015,8 @@
   // Chat Execution & Real-Time Streaming
   // ----------------------------------------------------
   async function submitPrompt() {
+    stopSpeaking();
+    stopListening();
     const text = promptInput.value.trim();
     if ((!text && activeAttachments.length === 0) || isRunning) return;
 
@@ -1120,20 +1339,7 @@
       },
       setResultMetadata(result) {
         resultStats = result;
-        footer.style.display = 'flex';
-        const duration = (result.duration_ms / 1000).toFixed(2);
-        const cost = result.total_cost_usd ? `$${result.total_cost_usd.toFixed(4)}` : '';
-        const inTokens = result.usage ? result.usage.input_tokens : 0;
-        const outTokens = result.usage ? result.usage.output_tokens : 0;
-
-        footer.innerHTML = `
-          <div class="turn-meta-stats">
-            <span>⏱️ ${duration}s</span>
-            <span>🪙 ${inTokens.toLocaleString()} in / ${outTokens.toLocaleString()} out</span>
-            ${cost ? `<span>💵 ${cost}</span>` : ''}
-          </div>
-          <span style="color: var(--emerald)">✓ Completed</span>
-        `;
+        renderFooter();
       },
       setStatus(status) {
         activeStatusPill.textContent = status;
@@ -1164,8 +1370,51 @@
         if (!rawMarkdown && toolsBox.children.length === 0) {
           proseContainer.textContent = 'Completed (no text output).';
         }
+        renderFooter();
+        if (voiceModeEnabled && rawMarkdown) {
+          const speakBtn = footer.querySelector('.turn-speak-btn');
+          speakText(rawMarkdown, speakBtn);
+        }
       }
     };
+
+    function renderFooter() {
+      footer.style.display = 'flex';
+      let statsHtml = '';
+      if (resultStats) {
+        const duration = (resultStats.duration_ms / 1000).toFixed(2);
+        const cost = resultStats.total_cost_usd ? `$${resultStats.total_cost_usd.toFixed(4)}` : '';
+        const inTokens = resultStats.usage ? resultStats.usage.input_tokens : 0;
+        const outTokens = resultStats.usage ? resultStats.usage.output_tokens : 0;
+        statsHtml = `
+          <span>⏱️ ${duration}s</span>
+          <span>🪙 ${inTokens.toLocaleString()} in / ${outTokens.toLocaleString()} out</span>
+          ${cost ? `<span>💵 ${cost}</span>` : ''}
+        `;
+      }
+
+      footer.innerHTML = `
+        <div class="turn-meta-stats">${statsHtml}</div>
+        <div class="turn-meta-actions">
+          <button class="turn-speak-btn" title="Read aloud / Mute (Speech synthesis)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <span>Read</span>
+          </button>
+          <span style="color: var(--emerald)">✓ Completed</span>
+        </div>
+      `;
+
+      const speakBtn = footer.querySelector('.turn-speak-btn');
+      if (speakBtn) {
+        speakBtn.addEventListener('click', () => {
+          toggleSpeech(rawMarkdown, speakBtn);
+        });
+      }
+    }
 
     function renderMarkdown() {
       if (typeof marked !== 'undefined') {
@@ -1279,6 +1528,8 @@
   }
 
   async function stopExecution() {
+    stopSpeaking();
+    stopListening();
     if (!isRunning) return;
     try {
       await fetch('/api/stop', {
@@ -1414,6 +1665,14 @@
       });
     }
 
+    // Voice Mode & Voice Input Toggles
+    if (voiceModeBtn) {
+      voiceModeBtn.addEventListener('click', toggleVoiceMode);
+    }
+    if (voiceInputBtn) {
+      voiceInputBtn.addEventListener('click', toggleListening);
+    }
+
     // Sidebar Toggles
     if (sidebarToggle) {
       sidebarToggle.addEventListener('click', () => toggleSidebar());
@@ -1543,6 +1802,16 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         startNewSession();
+      }
+      // Ctrl+M toggles microphone speech-to-text
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm' && !e.shiftKey) {
+        e.preventDefault();
+        toggleListening();
+      }
+      // Ctrl+Shift+V toggles voice mode
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        toggleVoiceMode();
       }
     });
   }

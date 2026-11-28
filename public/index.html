@@ -201,6 +201,16 @@
             <span id="cosmicToggleLabel">Cosmos</span>
           </button>
 
+          <!-- Voice Mode Toggle -->
+          <button class="nav-btn voice-btn" id="voiceModeBtn" title="Toggle Voice Mode (Auto read responses aloud)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <span id="voiceModeLabel">Voice</span>
+          </button>
+
           <!-- Export & Clear Buttons -->
           <button class="nav-btn" id="exportChatBtn" title="Export conversation to Markdown">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -308,6 +318,16 @@
               </svg>
             </button>
 
+            <!-- Voice Dictation Button -->
+            <button class="icon-btn-voice" id="voiceInputBtn" title="Speech to text (Ctrl+M)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+                <line x1="8" y1="23" x2="16" y2="23"></line>
+              </svg>
+            </button>
+
             <textarea
               id="promptInput"
               placeholder="Ask Claude Code to build features, edit files, or execute terminal commands... (Attach files or paste pictures)"
@@ -338,7 +358,7 @@
               <span class="dock-status-text" id="activeStatusPill">Ready</span>
             </div>
             <div class="dock-meta-right">
-              <span class="dock-shortcut">Enter to send · Shift+Enter newline · Ctrl+B sidebar</span>
+              <span class="dock-shortcut">Enter send · Shift+Enter newline · Ctrl+M mic · Ctrl+B sidebar</span>
             </div>
           </div>
         </div>

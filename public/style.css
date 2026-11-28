@@ -693,6 +693,22 @@ body {
   transform: rotate(20deg) scale(1.1);
 }
 
+.voice-btn.active {
+  background-color: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.voice-btn.active svg {
+  color: var(--accent);
+  animation: voice-pulse 1.8s infinite ease-in-out;
+}
+
+@keyframes voice-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+}
+
 /* Chat Viewport */
 .chat-viewport {
   flex: 1;
@@ -1169,6 +1185,48 @@ body {
   gap: 12px;
 }
 
+.turn-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.turn-speak-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  border-radius: var(--radius-xs);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.turn-speak-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.turn-speak-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background-color: var(--bg-hover);
+}
+
+.turn-speak-btn.speaking {
+  color: var(--accent);
+  border-color: var(--accent);
+  background-color: var(--accent-subtle);
+}
+
+.turn-speak-btn.speaking svg {
+  animation: voice-pulse 1.2s infinite ease-in-out;
+}
+
 /* Floating Bottom Command Dock */
 .command-dock {
   padding: 0 20px 18px;
@@ -1312,6 +1370,49 @@ body {
   height: 18px;
 }
 
+.icon-btn-voice {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  flex-shrink: 0;
+  margin-bottom: 2px;
+}
+
+.icon-btn-voice:hover {
+  color: var(--accent);
+  background-color: var(--bg-hover);
+}
+
+.icon-btn-voice svg {
+  width: 18px;
+  height: 18px;
+}
+
+.icon-btn-voice.recording {
+  color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.15);
+  border-radius: 50%;
+  animation: mic-pulse 1.3s infinite cubic-bezier(0.4, 0, 0.6, 1);
+}
+
+@keyframes mic-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5);
+  }
+  50% {
+    transform: scale(1.15);
+    box-shadow: 0 0 0 7px rgba(239, 68, 68, 0);
+  }
+}
+
 #promptInput {
   flex: 1;
   background: transparent;
@@ -1412,6 +1513,12 @@ body {
 .status-indicator-dot.running {
   background-color: var(--accent);
   box-shadow: 0 0 6px var(--accent);
+  animation: pulse-dot 1.2s infinite;
+}
+
+.status-indicator-dot.listening {
+  background-color: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
   animation: pulse-dot 1.2s infinite;
 }
 
