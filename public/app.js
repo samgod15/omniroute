@@ -1383,6 +1383,37 @@
     // Theme Toggle
     themeToggle.addEventListener('click', toggleTheme);
 
+    // Cosmic Wallpaper Toggle
+    const cosmicToggleBtn = document.getElementById('cosmicToggleBtn');
+    const cosmicToggleLabel = document.getElementById('cosmicToggleLabel');
+
+    function updateCosmicButtonUI() {
+      if (!cosmicToggleBtn || !window.CosmicWallpaper) return;
+      const mode = window.CosmicWallpaper.getMode();
+      cosmicToggleBtn.classList.toggle('active', mode !== 'off');
+      if (cosmicToggleLabel) {
+        if (mode === 'full') cosmicToggleLabel.textContent = 'Cosmos';
+        else if (mode === 'stars') cosmicToggleLabel.textContent = 'Stars';
+        else cosmicToggleLabel.textContent = 'Off';
+      }
+      cosmicToggleBtn.title = `Cosmic Live Wallpaper: ${mode === 'full' ? 'Galaxy (Full)' : mode === 'stars' ? 'Starfield' : 'Off'} (Click to cycle)`;
+    }
+
+    if (cosmicToggleBtn) {
+      updateCosmicButtonUI();
+      cosmicToggleBtn.addEventListener('click', () => {
+        if (!window.CosmicWallpaper) return;
+        const newMode = window.CosmicWallpaper.cycleMode();
+        updateCosmicButtonUI();
+        const modeLabels = {
+          full: 'Galaxy (Planets, Stars & Nebula)',
+          stars: 'Starfield (Minimal Stars)',
+          off: 'Disabled'
+        };
+        showToast(`Cosmic Wallpaper: ${modeLabels[newMode] || newMode}`);
+      });
+    }
+
     // Sidebar Toggles
     if (sidebarToggle) {
       sidebarToggle.addEventListener('click', () => toggleSidebar());

@@ -192,6 +192,15 @@
             </select>
           </div>
 
+          <!-- Cosmic Live Wallpaper Toggle -->
+          <button class="nav-btn cosmic-btn" id="cosmicToggleBtn" title="Toggle Cosmic Live Wallpaper (Planets, Stars & Nebula)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="5"></circle>
+              <ellipse cx="12" cy="12" rx="10" ry="3.5" transform="rotate(-25 12 12)"></ellipse>
+            </svg>
+            <span id="cosmicToggleLabel">Cosmos</span>
+          </button>
+
           <!-- Export & Clear Buttons -->
           <button class="nav-btn" id="exportChatBtn" title="Export conversation to Markdown">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -211,6 +220,9 @@
           </button>
         </div>
       </header>
+
+      <!-- Interactive Cosmic Live Wallpaper Canvas -->
+      <canvas id="cosmicCanvas" class="cosmic-canvas"></canvas>
 
       <!-- Chat Container -->
       <section class="chat-viewport" id="chatContainer">
@@ -387,6 +399,7 @@
   <!-- Toast Notification Stack -->
   <div class="toast-stack" id="toastContainer"></div>
 
+  <script src="/cosmic-wallpaper.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
