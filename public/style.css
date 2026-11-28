@@ -520,7 +520,10 @@ body {
   pointer-events: none;
   z-index: 1;
   opacity: 1;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.5s ease;
+  contain: strict;
+  transform: translateZ(0);
+  will-change: transform;
 }
 
 /* Top Nav */
