@@ -34,6 +34,22 @@ DEFAULT_PARAMS = {
     "clarity": 1.2,  # CLAHE clip limit on L
     "sharpen": 0.35,  # unsharp amount
     "auto_wb": True,
+    # Added after the first release. All neutral at 0, so old output is unchanged.
+    "whites": 0.0,  # -1..1, gain on the top end
+    "blacks": 0.0,  # -1..1, gain on the bottom end
+    "tint": 0.0,  # -1 green .. +1 magenta
+    "saturation": 0.0,  # -1 grey .. +1 vivid
+    "rotate": 0.0,  # degrees, -10..10
+    "perspective": 0.0,  # -1..1, vertical keystone correction
+}
+
+# Per-group fusion settings. The Mertens weights are OpenCV's own defaults, so a
+# group that was never re-merged fuses exactly as before.
+DEFAULT_FUSION = {
+    "align": True,  # AlignMTB before fusion
+    "w_contrast": 1.0,
+    "w_saturation": 1.0,
+    "w_exposure": 0.0,
 }
 
 PREVIEW_MAX = 1600
@@ -207,7 +223,7 @@ def align(images: list[np.ndarray]) -> list[np.ndarray]:
     return out
 
 
-def merge(images: list[np.ndarray]) -> np.ndarray:
+def merge(images: list[np.ndarray], fusion: dict | None = None) -> np.ndarray:
     """Exposure-fuse the bracket. Mertens keeps natural colour and no halos.
 
     Consumes `images`: each array is rescaled in place and must not be reused
@@ -216,12 +232,15 @@ def merge(images: list[np.ndarray]) -> np.ndarray:
     """
     if len(images) == 1:
         return np.clip(images[0], 0, 1)
+    f = {**DEFAULT_FUSION, **(fusion or {})}
     # OpenCV's Mertens reads float input on a 0..255 scale, not 0..1. Feeding
     # it 0..1 fuses to a near-black frame instead of failing, so the scale-up
     # is load-bearing, not cosmetic.
     for im in images:
         np.multiply(im, 255.0, out=im)
-    fused = cv2.createMergeMertens().process(images)
+    fused = cv2.createMergeMertens(
+        float(f["w_contrast"]), float(f["w_saturation"]), float(f["w_exposure"])
+    ).process(images)
     # Mertens overshoots both ends; rescale the top rather than clip so
     # recovered highlights survive, then clamp the small negative lobe.
     peak = float(fused.max())
@@ -317,19 +336,82 @@ def _unsharp(img: np.ndarray, amount: float, radius: float = 1.2) -> np.ndarray:
     return np.clip(cv2.addWeighted(img, 1.0 + amount, blur, -amount, 0), 0, 1)
 
 
-def polish(img: np.ndarray, params: dict | None = None) -> np.ndarray:
-    """Finishing pass. Order matters: neutralise, expose, tone, then texture."""
-    p = {**DEFAULT_PARAMS, **(params or {})}
+def _geometry(img: np.ndarray, rotate: float, perspective: float) -> np.ndarray:
+    """Rotate (degrees) and correct converging verticals.
+
+    Positive `perspective` widens the top edge, which straightens buildings
+    that lean in. Edge pixels replicate so no black wedges appear.
+    """
+    if not rotate and not perspective:
+        return img
+    h, w = img.shape[:2]
     out = img
+    if rotate:
+        m = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), float(rotate), 1.0)
+        out = cv2.warpAffine(out, m, (w, h), flags=cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_REPLICATE)
+    if perspective:
+        k = 0.08 * float(perspective) * w  # up to 8% of the width at full strength
+        src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+        dst = np.float32([[-k, 0], [w + k, 0], [w, h], [0, h]])
+        m = cv2.getPerspectiveTransform(src, dst)
+        out = cv2.warpPerspective(out, m, (w, h), flags=cv2.INTER_LINEAR,
+                                  borderMode=cv2.BORDER_REPLICATE)
+    return out
+
+
+def _luma_gain(img: np.ndarray, target: np.ndarray) -> np.ndarray:
+    """Apply a luminance target as one gain per pixel, keeping hue (see _tone)."""
+    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    gain = np.clip(target / np.maximum(lum, 1e-4), 0.2, 4.0)
+    return np.clip(img * gain[..., None], 0, 1)
+
+
+def _levels(img: np.ndarray, whites: float, blacks: float) -> np.ndarray:
+    """Whites move the top end, blacks the bottom end, each on a smooth mask."""
+    if not whites and not blacks:
+        return img
+    lum = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    target = lum + float(whites) * 0.15 * lum ** 3 + float(blacks) * 0.15 * (1.0 - lum) ** 3
+    return _luma_gain(img, np.maximum(target, 0))
+
+
+def _tint(img: np.ndarray, amount: float) -> np.ndarray:
+    """Green<->magenta: magenta lifts red and blue, green drops."""
+    if not amount:
+        return img
+    img = img.copy()
+    img[..., 1] = np.clip(img[..., 1] * (1.0 - 0.12 * amount), 0, 1)  # G
+    img[..., 2] = np.clip(img[..., 2] * (1.0 + 0.05 * amount), 0, 1)  # R
+    img[..., 0] = np.clip(img[..., 0] * (1.0 + 0.05 * amount), 0, 1)  # B
+    return img
+
+
+def _saturation(img: np.ndarray, amount: float) -> np.ndarray:
+    """Global saturation, unlike vibrance which protects saturated pixels."""
+    if not amount:
+        return img
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 + float(amount)), 0, 1)
+    return np.clip(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR), 0, 1)
+
+
+def polish(img: np.ndarray, params: dict | None = None) -> np.ndarray:
+    """Finishing pass. Order matters: geometry, neutralise, expose, tone, texture."""
+    p = {**DEFAULT_PARAMS, **(params or {})}
+    out = _geometry(img, float(p["rotate"]), float(p["perspective"]))
     if p["auto_wb"]:
         out = _auto_white_balance(out)
+    out = _tint(out, float(p["tint"]))
     if p["exposure"]:
         out = np.clip(out * (2.0 ** float(p["exposure"])), 0, 1)
+    out = _levels(out, float(p["whites"]), float(p["blacks"]))
     out = _tone(out, float(p["highlights"]), float(p["shadows"]))
     out = _s_curve(out, float(p["contrast"]))
     out = _micro_contrast(out, float(p["clarity"]))
     out = _warmth(out, float(p["warmth"]))
     out = _vibrance(out, float(p["vibrance"]))
+    out = _saturation(out, float(p["saturation"]))
     out = _unsharp(out, float(p["sharpen"]))
     return out
 
@@ -373,7 +455,8 @@ def save_png16(path: str, img: np.ndarray) -> None:
 # whole-group entry point
 # --------------------------------------------------------------------------
 
-def process_group(paths: list[str], out_dir: str, gid: str, params: dict | None = None) -> dict:
+def process_group(paths: list[str], out_dir: str, gid: str, params: dict | None = None,
+                  fusion: dict | None = None) -> dict:
     """Merge one bracket and write master + before/after previews.
 
     The master is the fused image *before* polish, so slider changes later
@@ -382,13 +465,15 @@ def process_group(paths: list[str], out_dir: str, gid: str, params: dict | None 
     if not paths:
         raise ValueError("empty group")
     os.makedirs(out_dir, exist_ok=True)
+    f = {**DEFAULT_FUSION, **(fusion or {})}
 
     images = [load_image(p) for p in paths]
     middle = images[len(images) // 2]
     save_jpeg(os.path.join(out_dir, f"{gid}_before.jpg"), downscale(middle), 90)
 
-    images = align(images)
-    master = merge(images)
+    if f["align"]:
+        images = align(images)
+    master = merge(images, f)
     del images
 
     save_tiff16(os.path.join(out_dir, f"{gid}_master.tif"), master)
@@ -412,17 +497,33 @@ def render_preview(out_dir: str, gid: str, params: dict | None = None) -> str:
     return out
 
 
-def render_export(out_dir: str, gid: str, params: dict | None, fmt: str, dest: str) -> str:
-    """Apply the final params to the full-res master and write the deliverable."""
+def render_frame(src: str, dest: str) -> str:
+    """Downscaled, unmerged bracket frame for the BEFORE picker."""
+    img = load_image(src)
+    save_jpeg(dest, downscale(img), 90)
+    del img
+    return dest
+
+
+def render_export(out_dir: str, gid: str, params: dict | None, fmt: str, dest: str,
+                  quality: int = 95, max_side: int | None = None) -> str:
+    """Apply the final params to the full-res master and write the deliverable.
+
+    `max_side` resizes after polish (None keeps the original size).
+    """
     src = os.path.join(out_dir, f"{gid}_master.tif")
     img = cv2.imread(src, cv2.IMREAD_UNCHANGED)
     if img is None:
         raise RuntimeError(f"no master for group {gid}")
     final = polish(img.astype(np.float32) / 65535.0, params)
     del img
+    if max_side:
+        final = downscale(final, max_side)
     if fmt == "tiff":
         save_tiff16(dest, final)
+    elif fmt == "png":
+        save_png16(dest, final)
     else:
-        save_jpeg(dest, final, 95)
+        save_jpeg(dest, final, quality)
     del final
     return dest

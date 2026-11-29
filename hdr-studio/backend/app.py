@@ -8,6 +8,7 @@ matter live under TMP_ROOT/<session_id>/ and are swept on a TTL.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 import shutil
@@ -101,6 +102,7 @@ app.add_middleware(
     ).split(","),
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],  # the browser reads export names from it
 )
 
 
@@ -116,6 +118,7 @@ def group_view(s: dict, g: dict) -> dict:
         "state": g["state"],
         "error": g.get("error"),
         "params": g.get("params"),
+        "fusion": g.get("fusion"),
         "width": g.get("width"),
         "height": g.get("height"),
         "version": g.get("version", 0),
@@ -301,6 +304,8 @@ def clean_params(raw: dict | None, base: dict) -> dict:
         "exposure": (-3.0, 3.0), "contrast": (0.0, 1.0), "highlights": (0.0, 1.0),
         "shadows": (0.0, 1.0), "vibrance": (0.0, 1.0), "warmth": (-1.0, 1.0),
         "clarity": (0.0, 4.0), "sharpen": (0.0, 1.5),
+        "whites": (-1.0, 1.0), "blacks": (-1.0, 1.0), "tint": (-1.0, 1.0),
+        "saturation": (-1.0, 1.0), "rotate": (-10.0, 10.0), "perspective": (-1.0, 1.0),
     }
     out = dict(base)
     for key, value in (raw or {}).items():
@@ -315,10 +320,27 @@ def clean_params(raw: dict | None, base: dict) -> dict:
     return out
 
 
+def clean_fusion(raw: dict | None, base: dict) -> dict:
+    """Fusion settings: an align flag and three Mertens weights, clamped to 0..2."""
+    out = dict(base)
+    for key, value in (raw or {}).items():
+        if key == "align":
+            out[key] = bool(value)
+        elif key in ("w_contrast", "w_saturation", "w_exposure"):
+            try:
+                out[key] = max(0.0, min(2.0, float(value)))
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{key} must be a number")
+    return out
+
+
 def run_group(s: dict, g: dict) -> None:
     out_dir = os.path.join(session_dir(s["id"]), "out")
     paths = [s["files"][f]["path"] for f in g["file_ids"] if f in s["files"]]
-    info = P.process_group(paths, out_dir, g["id"], g.get("params") or s["params"])
+    info = P.process_group(
+        paths, out_dir, g["id"], g.get("params") or s["params"],
+        g.get("fusion") or P.DEFAULT_FUSION,
+    )
     g.update(width=info["width"], height=info["height"], state="done")
     g["version"] = g.get("version", 0) + 1
 
@@ -437,52 +459,120 @@ async def adjust_all(sid: str, body: dict):
     return session_view(s)
 
 
+@app.post("/remerge/{sid}/{gid}")
+async def remerge(sid: str, gid: str, body: dict):
+    """Re-run one bracket's fusion (alignment and Mertens weights) from its frames."""
+    s = get_session(sid)
+    if s["state"] == "processing":
+        raise HTTPException(409, "cannot re-merge while the job is running")
+    g = find_group(s, gid)
+    if g["state"] not in ("done", "error"):
+        raise HTTPException(409, "group has not been merged yet")
+
+    g["fusion"] = clean_fusion(body.get("fusion"), g.get("fusion") or P.DEFAULT_FUSION)
+    prev_state = g["state"]
+    g["state"] = "running"
+    try:
+        await asyncio.to_thread(run_group, s, g)
+    except Exception as exc:
+        g["state"], g["error"] = "error", str(exc)
+        raise HTTPException(500, f"re-merge failed: {exc}")
+    finally:
+        if g["state"] == "running":
+            g["state"] = prev_state
+    return group_view(s, g)
+
+
+@app.get("/frame/{sid}/{gid}/{index}")
+async def frame(sid: str, gid: str, index: int):
+    """One bracket frame, downscaled, for the BEFORE picker."""
+    s = get_session(sid)
+    g = find_group(s, gid)
+    if not 0 <= index < len(g["file_ids"]):
+        raise HTTPException(404, "no such frame in this set")
+    src = s["files"][g["file_ids"][index]]["path"]
+    out_dir = os.path.join(session_dir(sid), "out")
+    os.makedirs(out_dir, exist_ok=True)
+    dest = os.path.join(out_dir, f"{gid}_frame{index}.jpg")
+    if not os.path.exists(dest):
+        await asyncio.to_thread(P.render_frame, src, dest)
+    return FileResponse(dest, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-cache"})
+
+
 # --------------------------------------------------------------------------
 # export
 # --------------------------------------------------------------------------
 
-def export_name(s: dict, g: dict, fmt: str) -> str:
+def export_name(s: dict, g: dict, fmt: str, prefix: str = "", suffix: str = "") -> str:
     first = next((s["files"][f]["filename"] for f in g["file_ids"] if f in s["files"]), g["id"])
     stem = os.path.splitext(os.path.basename(first))[0] or g["id"]
-    return f"{stem}_hdr.{'tif' if fmt == 'tiff' else 'jpg'}"
+    ext = {"tiff": "tif", "png": "png"}.get(fmt, "jpg")
+    return f"{prefix}{stem}{suffix}.{ext}" if (prefix or suffix) else f"{stem}_hdr.{ext}"
 
 
 def _fmt(value: str | None) -> str:
     fmt = (value or "jpeg").lower()
-    if fmt not in ("jpeg", "tiff"):
-        raise HTTPException(400, "format must be jpeg or tiff")
+    if fmt not in ("jpeg", "tiff", "png"):
+        raise HTTPException(400, "format must be jpeg, tiff or png")
     return fmt
 
 
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def export_opts(quality: int | None, size: str | None, prefix: str | None,
+                suffix: str | None) -> dict:
+    """Validate export options once, so every endpoint treats them the same."""
+    q = max(50, min(100, quality if quality is not None else 95))
+    sizes = {"original": None, "4000": 4000, "2048": 2048}
+    if (size or "original") not in sizes:
+        raise HTTPException(400, "size must be original, 4000 or 2048")
+    clean = lambda v: _UNSAFE.sub("", (v or "")[:40])  # filename-safe, bounded
+    return {"quality": q, "max_side": sizes[size or "original"],
+            "prefix": clean(prefix), "suffix": clean(suffix)}
+
+
+def render_export_for(s: dict, job_id: str, g: dict, fmt: str, opts: dict) -> tuple[str, str]:
+    """Render (or reuse) one group's export. Returns (path, download name)."""
+    out_dir = os.path.join(session_dir(job_id), "out")
+    exp_dir = os.path.join(session_dir(job_id), "export")
+    os.makedirs(exp_dir, exist_ok=True)
+    name = export_name(s, g, fmt, opts["prefix"], opts["suffix"])
+    key = f"{fmt}_{opts['quality']}_{opts['max_side']}_{opts['prefix']}_{opts['suffix']}"
+    tag = hashlib.md5(f"{key}_{g.get('version', 0)}".encode()).hexdigest()[:10]
+    dest = os.path.join(exp_dir, f"{g['id']}_{tag}_{name}")
+    if not os.path.exists(dest):
+        P.render_export(out_dir, g["id"], g.get("params") or s["params"], fmt, dest,
+                        quality=opts["quality"], max_side=opts["max_side"])
+    return dest, name
+
+
 @app.get("/download/{job_id}/{gid}")
-async def download_one(job_id: str, gid: str, format: str | None = None):
+async def download_one(job_id: str, gid: str, format: str | None = None,
+                       quality: int | None = None, size: str | None = None,
+                       prefix: str | None = None, suffix: str | None = None):
     fmt = _fmt(format)
+    opts = export_opts(quality, size, prefix, suffix)
     s = get_session(job_id)
     g = find_group(s, gid)
     if g["state"] != "done":
         raise HTTPException(409, "group has not been merged yet")
-
-    out_dir = os.path.join(session_dir(job_id), "out")
-    exp_dir = os.path.join(session_dir(job_id), "export")
-    os.makedirs(exp_dir, exist_ok=True)
-    name = export_name(s, g, fmt)
-    dest = os.path.join(exp_dir, f"{gid}_{fmt}_{g.get('version', 0)}_{name}")
-    if not os.path.exists(dest):
-        await asyncio.to_thread(
-            P.render_export, out_dir, gid, g.get("params") or s["params"], fmt, dest
-        )
+    dest, name = await asyncio.to_thread(render_export_for, s, job_id, g, fmt, opts)
     return FileResponse(dest, filename=name, media_type="application/octet-stream")
 
 
 @app.get("/download/{job_id}")
-async def download_zip(job_id: str, format: str | None = None):
+async def download_zip(job_id: str, format: str | None = None,
+                       quality: int | None = None, size: str | None = None,
+                       prefix: str | None = None, suffix: str | None = None):
     fmt = _fmt(format)
+    opts = export_opts(quality, size, prefix, suffix)
     s = get_session(job_id)
     ready = [g for g in s["groups"] if g["state"] == "done"]
     if not ready:
         raise HTTPException(409, "nothing finished to download")
 
-    out_dir = os.path.join(session_dir(job_id), "out")
     exp_dir = os.path.join(session_dir(job_id), "export")
     os.makedirs(exp_dir, exist_ok=True)
     zip_path = os.path.join(exp_dir, f"hdr_{fmt}_{uuid.uuid4().hex[:8]}.zip")
@@ -491,13 +581,11 @@ async def download_zip(job_id: str, format: str | None = None):
         used: set[str] = set()
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
             for g in ready:
-                name = export_name(s, g, fmt)
+                dest, name = render_export_for(s, job_id, g, fmt, opts)
                 if name in used:  # two brackets can share a leading filename
-                    name = f"{os.path.splitext(name)[0]}_{g['id'][:6]}{os.path.splitext(name)[1]}"
+                    stem, ext = os.path.splitext(name)
+                    name = f"{stem}_{g['id'][:6]}{ext}"
                 used.add(name)
-                dest = os.path.join(exp_dir, f"{g['id']}_{fmt}_{g.get('version', 0)}_{name}")
-                if not os.path.exists(dest):
-                    P.render_export(out_dir, g["id"], g.get("params") or s["params"], fmt, dest)
                 zf.write(dest, arcname=name)
 
     # images are already compressed, so ZIP_STORED keeps this cheap

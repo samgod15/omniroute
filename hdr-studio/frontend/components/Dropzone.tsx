@@ -1,11 +1,19 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import { Upload } from "lucide-react";
+import { ICON } from "@/lib/icons";
 
-const ACCEPT = [
+export const ACCEPT = [
   ".arw", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2",
   ".jpg", ".jpeg", ".png", ".tif", ".tiff",
 ];
+
+export function acceptedFiles(list: FileList | File[]): File[] {
+  return Array.from(list).filter((f) =>
+    ACCEPT.includes(f.name.slice(f.name.lastIndexOf(".")).toLowerCase()),
+  );
+}
 
 export default function Dropzone({
   onFiles,
@@ -22,9 +30,7 @@ export default function Dropzone({
   const take = useCallback(
     (list: FileList | null) => {
       if (!list) return;
-      const files = Array.from(list).filter((f) =>
-        ACCEPT.includes(f.name.slice(f.name.lastIndexOf(".")).toLowerCase()),
-      );
+      const files = acceptedFiles(list);
       if (files.length) onFiles(files);
     },
     [onFiles],
@@ -42,19 +48,20 @@ export default function Dropzone({
         setHot(false);
         if (!busy) take(e.dataTransfer.files);
       }}
-      className={`rounded-xl border-2 border-dashed p-10 text-center transition-colors ${
-        hot ? "border-accent bg-accent/5" : "border-edge bg-panel"
+      className={`rounded-2xl border border-dashed bg-[#141417]/70 p-12 text-center backdrop-blur-xl transition-colors ${
+        hot ? "border-accent bg-accent/5" : "border-white/[0.14]"
       } ${busy ? "opacity-60" : ""}`}
     >
-      <p className="text-lg font-medium">{label}</p>
+      <Upload size={28} {...ICON} className="mx-auto text-muted" />
+      <p className="mt-4 text-lg font-medium">{label}</p>
       <p className="mt-1 text-sm text-muted">
-        RAW (.ARW .DNG .CR2 .CR3 .NEF) or JPEG / PNG / TIFF — 30 to 100+ files at once
+        RAW (.ARW .DNG .CR2 .CR3 .NEF) or JPEG / PNG / TIFF. 30 to 100+ files at once.
       </p>
       <button
         type="button"
         disabled={busy}
         onClick={() => input.current?.click()}
-        className="mt-5 rounded-lg bg-panel-raised px-4 py-2 text-sm font-medium border border-edge hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-6 rounded-lg border border-white/[0.1] bg-white/[0.04] px-4 py-2 text-sm font-medium hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
         Choose files
       </button>

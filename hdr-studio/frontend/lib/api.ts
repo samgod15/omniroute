@@ -6,11 +6,25 @@ export type Params = {
   contrast: number;
   highlights: number;
   shadows: number;
+  whites: number;
+  blacks: number;
+  warmth: number; // shown as Temperature
+  tint: number;
   vibrance: number;
-  warmth: number;
+  saturation: number;
   clarity: number;
   sharpen: number;
+  rotate: number;
+  perspective: number;
   auto_wb: boolean;
+};
+
+/** HDR merge settings for one bracket set. Changing them re-runs the merge. */
+export type Fusion = {
+  align: boolean;
+  w_contrast: number;
+  w_saturation: number;
+  w_exposure: number;
 };
 
 export type FileMeta = {
@@ -31,6 +45,7 @@ export type Group = {
   state: "pending" | "running" | "done" | "error";
   error: string | null;
   params: Params | null;
+  fusion: Fusion | null;
   width: number | null;
   height: number | null;
   version: number;
@@ -55,16 +70,37 @@ export type Status = {
   groups: Group[];
 };
 
+export type ExportOpts = {
+  format: "jpeg" | "tiff" | "png";
+  quality: number;
+  size: "original" | "4000" | "2048";
+  prefix: string;
+  suffix: string;
+};
+
 export const DEFAULT_PARAMS: Params = {
   exposure: 0,
   contrast: 0.25,
   highlights: 0.25,
   shadows: 0.2,
-  vibrance: 0.15,
+  whites: 0,
+  blacks: 0,
   warmth: 0,
+  tint: 0,
+  vibrance: 0.15,
+  saturation: 0,
   clarity: 1.2,
   sharpen: 0.35,
+  rotate: 0,
+  perspective: 0,
   auto_wb: true,
+};
+
+export const DEFAULT_FUSION: Fusion = {
+  align: true,
+  w_contrast: 1,
+  w_saturation: 1,
+  w_exposure: 0,
 };
 
 async function json<T>(res: Response): Promise<T> {
@@ -139,17 +175,39 @@ export const adjustAll = (sid: string, params: Params) =>
     body: JSON.stringify({ params }),
   }).then(json<Session>);
 
+export const remerge = (sid: string, gid: string, fusion: Fusion) =>
+  fetch(`${API}/remerge/${sid}/${gid}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fusion }),
+  }).then(json<Group>);
+
 export const deleteSession = (sid: string) =>
   fetch(`${API}/session/${sid}`, { method: "DELETE" });
 
 export const imageUrl = (sid: string, g: Group, kind: "before" | "after") =>
   `${API}/image/${sid}/${g.id}/${kind}?v=${g.version}`;
 
-export const downloadOneUrl = (sid: string, gid: string, format: string) =>
-  `${API}/download/${sid}/${gid}?format=${format}`;
+/** One unmerged bracket frame, for the BEFORE picker. */
+export const frameUrl = (sid: string, g: Group, index: number) =>
+  `${API}/frame/${sid}/${g.id}/${index}`;
 
-export const downloadZipUrl = (sid: string, format: string) =>
-  `${API}/download/${sid}?format=${format}`;
+function exportQuery(o: ExportOpts): string {
+  const q = new URLSearchParams({
+    format: o.format,
+    quality: String(o.quality),
+    size: o.size,
+  });
+  if (o.prefix) q.set("prefix", o.prefix);
+  if (o.suffix) q.set("suffix", o.suffix);
+  return q.toString();
+}
+
+export const downloadOneUrl = (sid: string, gid: string, o: ExportOpts) =>
+  `${API}/download/${sid}/${gid}?${exportQuery(o)}`;
+
+export const downloadZipUrl = (sid: string, o: ExportOpts) =>
+  `${API}/download/${sid}?${exportQuery(o)}`;
 
 export function describeShot(f: FileMeta): string {
   const bits: string[] = [];

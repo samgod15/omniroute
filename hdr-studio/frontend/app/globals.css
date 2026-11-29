@@ -2,16 +2,17 @@
 
 /* Studio UI: dark only, so it never fights the images being judged. */
 :root {
-  --background: #0b0c0e;
-  --panel: #14161a;
-  --panel-raised: #1b1e24;
-  --edge: #272b33;
-  --foreground: #e8eaed;
-  --muted: #8b929e;
-  --accent: #5b9dff;
+  --background: #0b0b0d;
+  --panel: #141417;
+  --panel-raised: #1b1b1f;
+  --edge: rgba(255, 255, 255, 0.08);
+  --foreground: #e6e6ea;
+  --muted: #8a8a94;
+  --accent: #7fb0ff; /* the one accent: focus, selection, the primary action */
 }
 
 @theme inline {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --color-background: var(--background);
   --color-panel: var(--panel);
   --color-panel-raised: var(--panel-raised);
@@ -28,7 +29,14 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Film grain over the ambient light; static, so it costs almost nothing. */
+.grain {
+  opacity: 0.06;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%27160%27 height=%27160%27><filter id=%27n%27><feTurbulence type=%27fractalNoise%27 baseFrequency=%270.85%27 numOctaves=%272%27 stitchTiles=%27stitch%27/></filter><rect width=%27100%25%27 height=%27100%25%27 filter=%27url(%23n)%27/></svg>");
 }
 
 /* Range inputs: dark track, visible thumb, consistent across engines. */
