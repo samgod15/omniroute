@@ -643,6 +643,32 @@ body {
   width: 100%;
 }
 
+.sys-info {
+  border-top: 1px solid var(--border-strong);
+  padding-top: 8px;
+}
+
+.sys-info dl {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.sys-info dt {
+  color: var(--text-muted);
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  margin-top: 6px;
+}
+
+.sys-info dd {
+  margin: 0;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+  font-family: 'Fira Code', monospace;
+}
+
 .pill-selector {
   display: flex;
   align-items: center;
@@ -1983,8 +2009,34 @@ body.light-theme .moon-icon { display: block; }
     flex: 0 0 auto;
   }
 
+  /* backdrop-filter makes .top-nav a containing block, which would trap the fixed drawer */
+  .top-nav {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--bg-surface);
+  }
+
+  /* Settings panel becomes a right-edge drawer (swipe right-to-left opens it) */
   .nav-menu-panel {
-    min-width: min(290px, calc(100vw - 24px));
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 290px;
+    max-width: 85vw;
+    min-width: 0;
+    max-height: none;
+    border-radius: 0;
+    border-width: 0 0 0 1px;
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+    z-index: 500;
+    box-shadow: -4px 0 32px rgba(0, 0, 0, 0.7);
+    animation: drawerIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes drawerIn {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
   }
 
   /* 44px touch targets (Apple HIG) with legible icons */

@@ -38,8 +38,13 @@
   const navMenuLabel = document.getElementById('navMenuLabel');
   let permissionMode = localStorage.getItem('claude-web-permission-mode') || 'acceptEdits';
 
+  // Swipe-opened drawer must survive the click iOS may fire right after the swipe
+  let menuOpenedAt = 0;
+
   document.addEventListener('click', (e) => {
-    if (navMenu.open && !navMenu.contains(e.target)) navMenu.open = false;
+    if (navMenu.open && !navMenu.contains(e.target) && Date.now() - menuOpenedAt > 350) {
+      navMenu.open = false;
+    }
   });
 
   function setPermissionMode(mode) {
@@ -639,6 +644,63 @@
       if (sidebarBackdrop) {
         sidebarBackdrop.classList.remove('active');
       }
+    }
+  }
+
+  // Swipe left-to-right opens the chat sidebar, right-to-left the settings drawer
+  function initSwipeNav() {
+    let x0 = 0, y0 = 0, t0 = 0, tracking = false;
+
+    document.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      x0 = e.touches[0].clientX;
+      y0 = e.touches[0].clientY;
+      t0 = Date.now();
+      // Don't hijack text selection, scrollable code, or the file modal
+      tracking = !(e.target.closest && e.target.closest('textarea, input, select, pre, .modal-dialog'));
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - x0;
+      const dy = e.changedTouches[0].clientY - y0;
+      if (Math.abs(dx) < 70 || Math.abs(dy) > 60 || Date.now() - t0 > 700) return;
+      const sidebarOpen = sidebar.classList.contains('mobile-open');
+      if (dx > 0) {
+        if (navMenu.open) navMenu.open = false;
+        else if (!sidebarOpen) toggleSidebar(true);
+      } else {
+        if (sidebarOpen) closeMobileSidebar();
+        else if (!navMenu.open) { navMenu.open = true; menuOpenedAt = Date.now(); }
+      }
+    }, { passive: true });
+  }
+
+  async function loadSysInfo() {
+    const el = document.getElementById('sysInfoList');
+    if (!el) return;
+    const gb = (b) => (b / 1073741824).toFixed(1) + ' GB';
+    try {
+      const d = await (await fetch('/api/status')).json();
+      const rows = [
+        ['Workspace', d.cwd],
+        ['Model', getSelectedModel()],
+        ['Permission mode', permissionMode],
+        ['Host', `${d.user}@${d.hostname}`],
+        ['OS', `${d.osRelease} · ${d.arch}`],
+        ['CPU', `${d.cpu} ×${d.cores}`],
+        ['Memory', `${gb(d.memTotal - d.memFree)} / ${gb(d.memTotal)}`],
+        ['Uptime', `${Math.floor(d.uptime / 3600)}h ${Math.floor((d.uptime % 3600) / 60)}m`],
+        ['Server', `node ${d.nodeVersion} on :${d.port}`],
+        ['Router', d.baseUrl],
+        ['Active runs', String(d.activeRuns)]
+      ];
+      el.innerHTML = rows
+        .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v == null ? '—' : String(v))}</dd>`)
+        .join('');
+    } catch (_) {
+      el.innerHTML = '<dd>Status unavailable</dd>';
     }
   }
 
@@ -1998,6 +2060,9 @@
     if (sidebarBackdrop) {
       sidebarBackdrop.addEventListener('click', closeMobileSidebar);
     }
+
+    initSwipeNav();
+    navMenu.addEventListener('toggle', () => { if (navMenu.open) loadSysInfo(); });
 
     // Window resize handler to maintain consistent sidebar state across breakpoints
     window.addEventListener('resize', () => {

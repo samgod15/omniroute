@@ -6,6 +6,7 @@ const { spawn, exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const url = require('url');
+const os = require('os');
 
 const PORT = process.env.PORT || 3000;
 const WORKSPACE_DIR = process.cwd();
@@ -200,11 +201,23 @@ const server = http.createServer(async (req, res) => {
   // ----------------------------------------------------
   if (method === 'GET' && pathname === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
+    // No env vars here: ANTHROPIC_AUTH_TOKEN and friends must not reach the browser
     res.end(JSON.stringify({
       cwd: WORKSPACE_DIR,
       platform: process.platform,
       nodeVersion: process.version,
-      port: PORT
+      port: PORT,
+      hostname: os.hostname(),
+      osRelease: `${os.type()} ${os.release()}`,
+      arch: os.arch(),
+      cpu: os.cpus()[0] && os.cpus()[0].model,
+      cores: os.cpus().length,
+      memTotal: os.totalmem(),
+      memFree: os.freemem(),
+      uptime: os.uptime(),
+      user: os.userInfo().username,
+      baseUrl: process.env.ANTHROPIC_BASE_URL || '(default)',
+      activeRuns: activeProcesses.size
     }));
     return;
   }
