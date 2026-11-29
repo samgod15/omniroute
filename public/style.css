@@ -664,6 +664,31 @@ body {
   height: 13px;
 }
 
+/* Permission mode button group */
+.perm-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.perm-group-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-faint);
+}
+
+.perm-btn.active {
+  background-color: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.perm-btn.perm-btn-danger.active {
+  background-color: rgba(239, 68, 68, 0.15);
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
 .cosmic-btn.active {
   background-color: var(--accent-subtle);
   border-color: var(--accent);
@@ -1864,8 +1889,19 @@ body.light-theme .moon-icon { display: block; }
     transition: opacity 0.22s ease, visibility 0s linear 0s;
   }
 
+  /* iOS Safari: 100vh exceeds the visible viewport, pushing the dock off-screen */
+  body,
+  .app-layout {
+    height: 100dvh;
+  }
+
+  /* Top nav wraps to two rows; controls scroll horizontally instead of being hidden */
   .top-nav {
-    padding: 0 12px;
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
+    gap: 6px;
   }
 
   .top-nav-left {
@@ -1874,37 +1910,146 @@ body.light-theme .moon-icon { display: block; }
     flex: 1;
   }
 
-  .session-meta {
-    min-width: 0;
-  }
-
+  .session-meta,
   .session-title-row {
     min-width: 0;
   }
 
   .session-title-row h1 {
-    max-width: 130px;
-    font-size: 13.5px;
+    max-width: 45vw;
+    font-size: 14px;
   }
 
-  .nav-btn span {
+  .top-nav-right {
+    flex: 1 0 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .top-nav-right::-webkit-scrollbar {
     display: none;
   }
 
-  .nav-btn {
-    padding: 6px 8px;
+  .top-nav-right > *,
+  .perm-group > .nav-btn {
+    flex-shrink: 0;
+  }
+
+  /* 44px touch targets (Apple HIG) with legible icons */
+  .top-nav .nav-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+
+  .top-nav .nav-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .top-nav .icon-btn,
+  .nav-sidebar-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .top-nav .icon-btn svg,
+  .nav-sidebar-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .sidebar .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .sidebar .icon-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .icon-btn-sm {
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+  }
+
+  .icon-btn-sm svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .tab-item {
+    min-height: 44px;
+  }
+
+  .icon-btn-xs {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .icon-btn-xs svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .top-nav .pill-selector {
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+
+  .top-nav .pill-selector svg,
+  .perm-group-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .voice-selector-pill,
+  .voice-selector-pill .clean-select {
+    max-width: 130px;
+  }
+
+  /* 16px keeps iOS from zooming the page on focus */
+  .clean-select,
+  .custom-model-input,
+  #promptInput,
+  #sessionSearchInput {
+    font-size: 16px;
   }
 
   .hero-grid {
     grid-template-columns: 1fr;
   }
 
-  .top-nav-right .pill-selector {
-    display: none;
+  .command-dock {
+    padding: 0 10px calc(12px + env(safe-area-inset-bottom));
   }
 
-  .command-dock {
-    padding: 0 10px 12px;
+  .chip {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .icon-btn-attach,
+  .icon-btn-voice {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .btn-send {
+    width: 44px;
+    height: 44px;
+  }
+
+  .btn-send svg {
+    width: 19px;
+    height: 19px;
   }
 
   .chat-viewport {
@@ -1914,15 +2059,21 @@ body.light-theme .moon-icon { display: block; }
 
 @media (max-width: 480px) {
   .session-title-row h1 {
-    max-width: 100px;
-    font-size: 13px;
+    max-width: 40vw;
   }
 
   .top-nav-left {
     gap: 6px;
   }
 
-  .top-nav-right {
-    gap: 4px;
+  .session-uuid {
+    display: none;
+  }
+}
+
+/* Coarse pointers: no hover-reveal — session row actions must stay tappable */
+@media (hover: none) {
+  .session-card .session-actions {
+    opacity: 1;
   }
 }
