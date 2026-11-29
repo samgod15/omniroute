@@ -706,7 +706,10 @@ body.sheet-open .app-layout {
   justify-content: space-between;
   gap: 16px;
   flex-shrink: 0;
-  padding: calc(18px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 14px max(20px, env(safe-area-inset-left));
+  padding-top: calc(18px + env(safe-area-inset-top));
+  padding-bottom: 14px;
+  /* Keeps the title on the same column as the content below it on wide screens */
+  padding-inline: max(20px, env(safe-area-inset-left), calc((100% - 760px) / 2));
   border-bottom: 1px solid var(--border-subtle);
   background-color: var(--bg-glass);
   backdrop-filter: blur(20px) saturate(1.6);
@@ -1173,6 +1176,7 @@ body.sheet-open .app-layout {
 
 /* Hero Welcome Screen */
 .hero-welcome {
+  position: relative;
   max-width: 800px;
   margin: auto;
   text-align: center;
@@ -1181,6 +1185,18 @@ body.sheet-open .app-layout {
   flex-direction: column;
   align-items: center;
   gap: 20px;
+}
+
+/* The live wallpaper runs behind the hero; this scrim keeps the copy readable
+   when a bright planet drifts under it */
+.hero-welcome::before {
+  content: '';
+  position: absolute;
+  inset: -20px -8px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, var(--bg-base) 0%, rgba(0, 0, 0, 0) 72%);
+  opacity: 0.85;
 }
 
 .hero-sparkle {
@@ -1770,6 +1786,11 @@ body.sheet-open .app-layout {
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.quick-chips::-webkit-scrollbar {
+  display: none;
 }
 
 .chip {
@@ -2516,4 +2537,25 @@ body.light-theme .moon-icon { display: block; }
   .session-card .session-actions {
     opacity: 1;
   }
+}
+
+/* ============================================================
+   Finger-tracked drag state — last in the file so it wins.
+   While a gesture is live, JS owns transform/opacity and no
+   transition may fight it.
+   ============================================================ */
+.sidebar.dragging,
+.sidebar-backdrop.dragging,
+.sheet-backdrop.dragging,
+.control-sheet.dragging {
+  transition: none !important;
+}
+
+.sidebar.dragging {
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.sidebar-backdrop.dragging {
+  visibility: visible !important;
 }

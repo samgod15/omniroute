@@ -24,6 +24,103 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 // In-memory active process tracking: sessionId -> ChildProcess
 const activeProcesses = new Map();
 
+// ----------------------------------------------------
+// Host metrics: CPU / GPU / memory / disk utilisation
+// ----------------------------------------------------
+
+// CPU% is a delta between samples, so the first call after boot has no baseline
+let prevCpuSample = null;
+
+function cpuPercent() {
+  const now = os.cpus().reduce((a, c) => {
+    a.idle += c.times.idle;
+    a.total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq;
+    return a;
+  }, { idle: 0, total: 0 });
+  const prev = prevCpuSample;
+  prevCpuSample = now;
+  if (!prev || now.total <= prev.total) return null;
+  const busy = 1 - (now.idle - prev.idle) / (now.total - prev.total);
+  return Math.max(0, Math.min(100, busy * 100));
+}
+
+// Resolves to stdout on exit code 0, else null. Never rejects, never hangs.
+function runCmd(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+    let proc;
+    try {
+      proc = spawn(cmd, args, { windowsHide: true });
+    } catch (_) {
+      return done(null);
+    }
+    const timer = setTimeout(() => { try { proc.kill(); } catch (_) {} done(null); }, timeoutMs || 5000);
+    proc.stdout.on('data', (d) => { out += d; });
+    proc.stderr.on('data', () => {});
+    proc.on('error', () => { clearTimeout(timer); done(null); });
+    proc.on('close', (code) => { clearTimeout(timer); done(code === 0 ? out : null); });
+  });
+}
+
+// shortcut: NVIDIA only via nvidia-smi — returns null on AMD/Intel, upgrade when one is in use
+async function readGpu() {
+  const out = await runCmd('nvidia-smi', [
+    '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu',
+    '--format=csv,noheader,nounits'
+  ], 4000);
+  if (!out) return null;
+  const f = out.trim().split('\n')[0].split(',').map((s) => s.trim());
+  if (f.length < 5) return null;
+  const used = Number(f[2]) * 1048576;
+  const total = Number(f[3]) * 1048576;
+  const pct = Number(f[1]);
+  if (!Number.isFinite(pct)) return null;
+  return {
+    name: f[0],
+    pct,
+    memUsed: used,
+    memTotal: total,
+    memPct: total > 0 ? (used / total) * 100 : null,
+    temp: Number.isFinite(Number(f[4])) ? Math.round(Number(f[4])) : null
+  };
+}
+
+async function readDisks() {
+  if (process.platform !== 'win32') return []; // shortcut: Windows only; add a `df -kP` parse if this ever runs elsewhere
+  const out = await runCmd('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+    "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID,Size,FreeSpace | ConvertTo-Json -Compress"
+  ], 10000);
+  if (!out) return null;
+  try {
+    const raw = JSON.parse(out);
+    return (Array.isArray(raw) ? raw : [raw])
+      .filter((d) => d && d.Size > 0)
+      .map((d) => ({
+        name: d.DeviceID,
+        total: d.Size,
+        used: d.Size - d.FreeSpace,
+        pct: ((d.Size - d.FreeSpace) / d.Size) * 100
+      }));
+  } catch (_) {
+    return null;
+  }
+}
+
+// Spawning a process per poll is wasteful, so hold the last good answer
+const metricCache = { gpu: { at: 0, val: null }, disks: { at: 0, val: [] } };
+
+async function cached(key, ttlMs, read) {
+  const slot = metricCache[key];
+  if (Date.now() - slot.at < ttlMs) return slot.val;
+  const val = await read();
+  // A failed read keeps the previous value rather than blanking the dashboard
+  if (val !== null) slot.val = val;
+  slot.at = Date.now();
+  return slot.val;
+}
+
 // Load sessions from disk
 function loadSessions() {
   try {
@@ -199,6 +296,32 @@ const server = http.createServer(async (req, res) => {
   // ----------------------------------------------------
   // API: Get workspace status & configuration
   // ----------------------------------------------------
+  // ----------------------------------------------------
+  // API: Live host utilisation (CPU / GPU / memory / disk)
+  // ----------------------------------------------------
+  if (method === 'GET' && pathname === '/api/metrics') {
+    const [gpu, disks] = await Promise.all([
+      cached('gpu', 1500, readGpu),
+      cached('disks', 30000, readDisks)
+    ]);
+    const memTotal = os.totalmem();
+    const memUsed = memTotal - os.freemem();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      cpu: {
+        pct: cpuPercent(),
+        model: os.cpus()[0] && os.cpus()[0].model.replace(/\s+/g, ' ').trim(),
+        cores: os.cpus().length
+      },
+      mem: { pct: (memUsed / memTotal) * 100, used: memUsed, total: memTotal },
+      gpu,
+      disks,
+      uptime: os.uptime(),
+      activeRuns: activeProcesses.size
+    }));
+    return;
+  }
+
   if (method === 'GET' && pathname === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     // No env vars here: ANTHROPIC_AUTH_TOKEN and friends must not reach the browser

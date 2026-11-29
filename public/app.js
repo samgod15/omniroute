@@ -34,18 +34,18 @@
   const currentSessionTitle = document.getElementById('currentSessionTitle');
   const currentSessionIdTag = document.getElementById('currentSessionId');
   const permissionModes = document.getElementById('permissionModes');
-  const navMenu = document.getElementById('navMenu');
-  const navMenuLabel = document.getElementById('navMenuLabel');
+  const controlSheet = document.getElementById('controlSheet');
+  const sheetBackdrop = document.getElementById('sheetBackdrop');
+  const navMenuTrigger = document.getElementById('navMenuTrigger');
+  const permNote = document.getElementById('permNote');
   let permissionMode = localStorage.getItem('claude-web-permission-mode') || 'acceptEdits';
 
-  // Swipe-opened drawer must survive the click iOS may fire right after the swipe
-  let menuOpenedAt = 0;
-
-  document.addEventListener('click', (e) => {
-    if (navMenu.open && !navMenu.contains(e.target) && Date.now() - menuOpenedAt > 350) {
-      navMenu.open = false;
-    }
-  });
+  const PERM_NOTES = {
+    acceptEdits: 'File edits are applied without asking. Other tools still prompt.',
+    auto: 'Tool use is approved automatically.',
+    plan: 'Claude plans the work and changes nothing.',
+    bypassPermissions: 'No permission checks at all, including destructive commands.'
+  };
 
   function setPermissionMode(mode) {
     const btn = permissionModes.querySelector(`[data-mode="${mode}"]`);
@@ -57,7 +57,7 @@
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
     });
-    navMenuLabel.textContent = btn.querySelector('span').textContent;
+    if (permNote) permNote.textContent = PERM_NOTES[mode] || '';
   }
 
   permissionModes.addEventListener('click', (e) => {
@@ -647,50 +647,296 @@
     }
   }
 
-  // Swipe left-to-right opens the chat sidebar, right-to-left the settings drawer
+  // ----------------------------------------------------
+  // Control Center sheet
+  // ----------------------------------------------------
+  let sheetOpen = false;
+
+  function setSheet(open) {
+    sheetOpen = open;
+    // A drag may have left inline styles behind; the classes own the state again
+    controlSheet.classList.remove('dragging');
+    sheetBackdrop.classList.remove('dragging');
+    controlSheet.style.transform = '';
+    sheetBackdrop.style.opacity = '';
+    controlSheet.classList.toggle('open', open);
+    sheetBackdrop.classList.toggle('visible', open);
+    document.body.classList.toggle('sheet-open', open);
+    controlSheet.setAttribute('aria-hidden', String(!open));
+    navMenuTrigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      closeMobileSidebar();
+      replaySheetStagger();
+      loadSysInfo();
+      startMetrics();
+    } else {
+      stopMetrics();
+    }
+  }
+
+  // The stagger is a CSS animation, so it has to be restarted on every open
+  function replaySheetStagger() {
+    controlSheet.querySelectorAll('.sheet-block').forEach((block, i) => {
+      block.style.setProperty('--i', String(i));
+      block.style.animation = 'none';
+      void block.offsetWidth;
+      block.style.animation = '';
+    });
+  }
+
+  // ----------------------------------------------------
+  // Finger-tracked swipe: right-to-left opens the Control Center,
+  // left-to-right the chat sidebar. Both follow the finger 1:1.
+  // ----------------------------------------------------
+  const SWIPE_COMMIT = 0.32;      // fraction of the panel width that settles it open
+  const SWIPE_FLICK = 0.5;        // px/ms that settles it regardless of distance
+
   function initSwipeNav() {
-    let x0 = 0, y0 = 0, t0 = 0, tracking = false;
+    let startX = 0, startY = 0;
+    let panel = null;             // 'sheet' | 'sidebar'
+    let locked = false, abandoned = false;
+    let p0 = 0, width = 1, dir = 1;
+    let lastX = 0, lastT = 0, velocity = 0;
+
+    function paint(p) {
+      if (panel === 'sheet') {
+        controlSheet.style.transform = `translateX(${((1 - p) * 100).toFixed(3)}%)`;
+        sheetBackdrop.style.opacity = String(p);
+      } else {
+        sidebar.style.transform = `translateX(${(-(1 - p) * 100).toFixed(3)}%)`;
+        if (sidebarBackdrop) sidebarBackdrop.style.opacity = String(p);
+      }
+    }
+
+    function begin() {
+      locked = true;
+      if (panel === 'sheet') {
+        controlSheet.classList.add('dragging');
+        sheetBackdrop.classList.add('dragging', 'visible');
+        width = window.innerWidth;
+        dir = -1;
+      } else {
+        sidebar.classList.add('dragging');
+        if (sidebarBackdrop) sidebarBackdrop.classList.add('dragging', 'active');
+        width = sidebar.offsetWidth || window.innerWidth;
+        dir = 1;
+      }
+    }
+
+    function settle(open) {
+      if (panel === 'sheet') {
+        sheetBackdrop.classList.remove('dragging');
+        setSheet(open);
+      } else {
+        sidebar.classList.remove('dragging');
+        sidebar.style.transform = '';
+        if (sidebarBackdrop) {
+          sidebarBackdrop.classList.remove('dragging');
+          sidebarBackdrop.style.opacity = '';
+        }
+        if (open) toggleSidebar(true); else closeMobileSidebar();
+      }
+      panel = null;
+      locked = false;
+    }
 
     document.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) { tracking = false; return; }
-      x0 = e.touches[0].clientX;
-      y0 = e.touches[0].clientY;
-      t0 = Date.now();
-      // Don't hijack text selection, scrollable code, or the file modal
-      tracking = !(e.target.closest && e.target.closest('textarea, input, select, pre, .modal-dialog'));
+      panel = null;
+      locked = false;
+      abandoned = e.touches.length !== 1;
+      if (abandoned) return;
+      const t = e.target;
+      // Never hijack text entry, code blocks or the file viewer
+      if (t && t.closest && t.closest('textarea, input, select, pre, .modal-dialog')) {
+        abandoned = true;
+        return;
+      }
+      startX = lastX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      lastT = e.timeStamp;
+      velocity = 0;
+      if (sheetOpen) { panel = 'sheet'; p0 = 1; }
+      else if (sidebar.classList.contains('mobile-open')) { panel = 'sidebar'; p0 = 1; }
+      // Otherwise the direction of the first move picks the panel
     }, { passive: true });
 
-    document.addEventListener('touchend', (e) => {
-      if (!tracking) return;
-      tracking = false;
-      const dx = e.changedTouches[0].clientX - x0;
-      const dy = e.changedTouches[0].clientY - y0;
-      if (Math.abs(dx) < 70 || Math.abs(dy) > 60 || Date.now() - t0 > 700) return;
-      const sidebarOpen = sidebar.classList.contains('mobile-open');
-      if (dx > 0) {
-        if (navMenu.open) navMenu.open = false;
-        else if (!sidebarOpen) toggleSidebar(true);
-      } else {
-        if (sidebarOpen) closeMobileSidebar();
-        else if (!navMenu.open) { navMenu.open = true; menuOpenedAt = Date.now(); }
+    document.addEventListener('touchmove', (e) => {
+      if (abandoned || e.touches.length !== 1) return;
+      const x = e.touches[0].clientX;
+      const dx = x - startX;
+      const dy = e.touches[0].clientY - startY;
+
+      if (!locked) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { abandoned = true; return; }
+        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+        if (!panel) {
+          if (window.innerWidth > 768) { abandoned = true; return; } // desktop has the buttons
+          panel = dx < 0 ? 'sheet' : 'sidebar';
+          p0 = 0;
+        }
+        begin();
       }
+
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) velocity = (x - lastX) / dt;
+      lastX = x;
+      lastT = e.timeStamp;
+
+      paint(Math.max(0, Math.min(1, p0 + (dx * dir) / width)));
+      e.preventDefault(); // we own this gesture now; don't also scroll the page
+    }, { passive: false });
+
+    document.addEventListener('touchend', (e) => {
+      if (!locked) { panel = null; return; }
+      const dx = e.changedTouches[0].clientX - startX;
+      const progress = Math.max(0, Math.min(1, p0 + (dx * dir) / width));
+      const flick = velocity * dir;
+      if (Math.abs(flick) > SWIPE_FLICK) settle(flick > 0);
+      else settle(progress > (p0 === 1 ? 1 - SWIPE_COMMIT : SWIPE_COMMIT));
     }, { passive: true });
+
+    document.addEventListener('touchcancel', () => {
+      if (locked) settle(p0 === 1);
+      panel = null;
+    }, { passive: true });
+  }
+
+  // ----------------------------------------------------
+  // Host telemetry: CPU / GPU / memory / disk
+  // ----------------------------------------------------
+  const METRIC_SERIES = [
+    { key: 'cpu', name: 'CPU', color: 'var(--c-cpu)' },
+    { key: 'gpu', name: 'GPU', color: 'var(--c-gpu)' },
+    { key: 'mem', name: 'Memory', color: 'var(--c-mem)' },
+    { key: 'disk', name: 'Disk', color: 'var(--c-disk)' }
+  ];
+  const GAUGE_CIRCUMFERENCE = 163.4; // 2πr, r = 26
+  const HISTORY_LEN = 40;
+  const metricHistory = { cpu: [], gpu: [], mem: [], disk: [] };
+  let metricsTimer = null;
+
+  const asGb = (bytes) => (bytes / 1073741824).toFixed(bytes >= 107374182400 ? 0 : 1) + ' GB';
+
+  function metricTileHtml(s) {
+    return `
+      <div class="metric-tile" data-key="${s.key}">
+        <div class="metric-gauge">
+          <svg viewBox="0 0 62 62" aria-hidden="true">
+            <circle class="gauge-track" cx="31" cy="31" r="26"></circle>
+            <circle class="gauge-arc" cx="31" cy="31" r="26" stroke="${s.color}"
+                    stroke-dasharray="${GAUGE_CIRCUMFERENCE}" stroke-dashoffset="${GAUGE_CIRCUMFERENCE}"></circle>
+          </svg>
+          <div class="gauge-readout"><span class="unit">—</span></div>
+        </div>
+        <div class="metric-body">
+          <div class="metric-name"><span class="metric-swatch" style="background:${s.color}"></span>${s.name}</div>
+          <div class="metric-detail">—</div>
+        </div>
+        <div class="metric-spark">
+          <svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+            <path class="spark-area" fill="${s.color}" d=""></path>
+            <path class="spark-line" stroke="${s.color}" vector-effect="non-scaling-stroke" d=""></path>
+          </svg>
+        </div>
+      </div>`;
+  }
+
+  function drawSparkline(tile, history) {
+    const line = tile.querySelector('.spark-line');
+    const area = tile.querySelector('.spark-area');
+    if (history.length < 2) {
+      line.setAttribute('d', '');
+      area.setAttribute('d', '');
+      return;
+    }
+    const n = history.length;
+    const d = history.map((v, i) => {
+      const x = (i / (n - 1)) * 100;
+      const y = 25 - (Math.max(0, Math.min(100, v)) / 100) * 24;
+      return `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`;
+    }).join(' ');
+    line.setAttribute('d', d);
+    area.setAttribute('d', `${d} L100 26 L0 26 Z`);
+  }
+
+  function updateMetricTile(key, pct, detail) {
+    const tile = document.querySelector(`.metric-tile[data-key="${key}"]`);
+    if (!tile) return;
+    const history = metricHistory[key];
+    if (pct != null) {
+      history.push(pct);
+      if (history.length > HISTORY_LEN) history.shift();
+    }
+    const fraction = pct == null ? 0 : Math.max(0, Math.min(100, pct)) / 100;
+    tile.querySelector('.gauge-arc')
+      .setAttribute('stroke-dashoffset', (GAUGE_CIRCUMFERENCE * (1 - fraction)).toFixed(1));
+    tile.querySelector('.gauge-readout').innerHTML = pct == null
+      ? '<span class="unit">n/a</span>'
+      : `${Math.round(pct)}<span class="unit">%</span>`;
+    tile.querySelector('.metric-detail').textContent = detail || '—';
+    tile.querySelector('.metric-detail').title = detail || '';
+    tile.classList.toggle('is-hot', pct != null && pct >= 90);
+    drawSparkline(tile, history);
+  }
+
+  async function pollMetrics() {
+    try {
+      const d = await (await fetch('/api/metrics')).json();
+
+      updateMetricTile('cpu', d.cpu.pct, `${d.cpu.cores} threads · ${d.cpu.model || 'CPU'}`);
+
+      updateMetricTile('mem', d.mem.pct, `${asGb(d.mem.used)} of ${asGb(d.mem.total)} in use`);
+
+      if (d.gpu) {
+        const temp = d.gpu.temp != null ? ` · ${d.gpu.temp}°C` : '';
+        updateMetricTile('gpu', d.gpu.pct,
+          `${d.gpu.name} · ${asGb(d.gpu.memUsed)}/${asGb(d.gpu.memTotal)} VRAM${temp}`);
+      } else {
+        updateMetricTile('gpu', null, 'No NVIDIA GPU reported');
+      }
+
+      const disks = d.disks || [];
+      const sum = disks.reduce((a, x) => ({ used: a.used + x.used, total: a.total + x.total }),
+        { used: 0, total: 0 });
+      updateMetricTile('disk', sum.total ? (sum.used / sum.total) * 100 : null,
+        disks.length
+          ? disks.map(x => `${x.name} ${Math.round(x.pct)}%`).join(' · ')
+          : 'No fixed disks reported');
+    } catch (_) {
+      // A dropped poll just leaves the last reading on screen
+    }
+  }
+
+  function startMetrics() {
+    const grid = document.getElementById('metricGrid');
+    if (!grid) return;
+    if (!grid.querySelector('.metric-tile')) {
+      grid.innerHTML = METRIC_SERIES.map(metricTileHtml).join('');
+    }
+    stopMetrics();
+    pollMetrics();
+    // CPU% is a delta, so the first reading has no baseline — take a second one soon
+    setTimeout(() => { if (metricsTimer) pollMetrics(); }, 600);
+    metricsTimer = setInterval(pollMetrics, 2000);
+  }
+
+  function stopMetrics() {
+    if (metricsTimer) clearInterval(metricsTimer);
+    metricsTimer = null;
   }
 
   async function loadSysInfo() {
     const el = document.getElementById('sysInfoList');
     if (!el) return;
-    const gb = (b) => (b / 1073741824).toFixed(1) + ' GB';
     try {
       const d = await (await fetch('/api/status')).json();
+      const hostHeading = document.getElementById('sheetHostName');
+      if (hostHeading && d.hostname) hostHeading.textContent = d.hostname;
       const rows = [
         ['Workspace', d.cwd],
         ['Model', getSelectedModel()],
-        ['Permission mode', permissionMode],
-        ['Host', `${d.user}@${d.hostname}`],
+        ['Permissions', permissionMode],
         ['OS', `${d.osRelease} · ${d.arch}`],
-        ['CPU', `${d.cpu} ×${d.cores}`],
-        ['Memory', `${gb(d.memTotal - d.memFree)} / ${gb(d.memTotal)}`],
         ['Uptime', `${Math.floor(d.uptime / 3600)}h ${Math.floor((d.uptime % 3600) / 60)}m`],
         ['Server', `node ${d.nodeVersion} on :${d.port}`],
         ['Router', d.baseUrl],
@@ -2062,7 +2308,14 @@
     }
 
     initSwipeNav();
-    navMenu.addEventListener('toggle', () => { if (navMenu.open) loadSysInfo(); });
+
+    // Control Center
+    navMenuTrigger.addEventListener('click', () => setSheet(!sheetOpen));
+    document.getElementById('sheetCloseBtn').addEventListener('click', () => setSheet(false));
+    sheetBackdrop.addEventListener('click', () => setSheet(false));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sheetOpen) setSheet(false);
+    });
 
     // Window resize handler to maintain consistent sidebar state across breakpoints
     window.addEventListener('resize', () => {
