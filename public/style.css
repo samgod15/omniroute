@@ -583,6 +583,66 @@ body {
   gap: 8px;
 }
 
+/* Top-nav controls dropdown (native <details>, no JS to open) */
+.nav-menu {
+  position: relative;
+}
+
+.nav-menu > summary {
+  list-style: none;
+  user-select: none;
+}
+
+.nav-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nav-menu[open] > summary {
+  background-color: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.nav-menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px;
+  min-width: 250px;
+  max-height: 72vh;
+  overflow-y: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  z-index: 80;
+}
+
+.nav-menu-panel .nav-btn {
+  justify-content: flex-start;
+}
+
+.nav-menu-panel .perm-group {
+  flex-wrap: wrap;
+}
+
+.nav-menu-panel .perm-btn {
+  flex: 1 1 42%;
+}
+
+.nav-menu-panel .voice-selector-pill,
+.nav-menu-panel .voice-selector-pill .clean-select {
+  max-width: none;
+}
+
+.nav-menu-panel .clean-select {
+  width: 100%;
+}
+
 .pill-selector {
   display: flex;
   align-items: center;
@@ -843,7 +903,7 @@ body {
 
 /* Messages Stream */
 .messages-stream {
-  max-width: 860px;
+  max-width: 1200px;
   width: 100%;
   margin: 0 auto;
   display: flex;
@@ -1261,7 +1321,7 @@ body {
 }
 
 .dock-inner {
-  max-width: 860px;
+  max-width: 1200px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -1895,11 +1955,10 @@ body.light-theme .moon-icon { display: block; }
     height: 100dvh;
   }
 
-  /* Top nav wraps to two rows; controls scroll horizontally instead of being hidden */
+  /* Controls live in the dropdown, so the nav stays a single row */
   .top-nav {
     height: auto;
     min-height: 56px;
-    flex-wrap: wrap;
     padding: 6px max(12px, env(safe-area-inset-right)) 6px max(12px, env(safe-area-inset-left));
     gap: 6px;
   }
@@ -1921,20 +1980,11 @@ body.light-theme .moon-icon { display: block; }
   }
 
   .top-nav-right {
-    flex: 1 0 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
+    flex: 0 0 auto;
   }
 
-  .top-nav-right::-webkit-scrollbar {
-    display: none;
-  }
-
-  .top-nav-right > *,
-  .perm-group > .nav-btn {
-    flex-shrink: 0;
+  .nav-menu-panel {
+    min-width: min(290px, calc(100vw - 24px));
   }
 
   /* 44px touch targets (Apple HIG) with legible icons */

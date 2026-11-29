@@ -33,7 +33,33 @@
   const omnirouteBadge = document.getElementById('omnirouteBadge');
   const currentSessionTitle = document.getElementById('currentSessionTitle');
   const currentSessionIdTag = document.getElementById('currentSessionId');
-  const permissionModeSelect = document.getElementById('permissionModeSelect');
+  const permissionModes = document.getElementById('permissionModes');
+  const navMenu = document.getElementById('navMenu');
+  const navMenuLabel = document.getElementById('navMenuLabel');
+  let permissionMode = localStorage.getItem('claude-web-permission-mode') || 'acceptEdits';
+
+  document.addEventListener('click', (e) => {
+    if (navMenu.open && !navMenu.contains(e.target)) navMenu.open = false;
+  });
+
+  function setPermissionMode(mode) {
+    const btn = permissionModes.querySelector(`[data-mode="${mode}"]`);
+    if (!btn) return;
+    permissionMode = mode;
+    localStorage.setItem('claude-web-permission-mode', mode);
+    permissionModes.querySelectorAll('.perm-btn').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    navMenuLabel.textContent = btn.querySelector('span').textContent;
+  }
+
+  permissionModes.addEventListener('click', (e) => {
+    const btn = e.target.closest('.perm-btn');
+    if (btn) setPermissionMode(btn.dataset.mode);
+  });
+  setPermissionMode(permissionMode);
   const modelSelect = document.getElementById('modelSelect');
   const customModelInput = document.getElementById('customModelInput');
   const themeToggle = document.getElementById('themeToggle');
@@ -771,9 +797,41 @@
     try {
       const res = await fetch(`/api/sessions/${sess.id}/messages`);
       const data = await res.json();
-      if (data.messages && data.messages.length > 0) {
-        chatHistory = data.messages;
-        renderSavedHistory(data.messages);
+
+      let messagesToLoad = [];
+      if (Array.isArray(data) && data.length > 0) {
+        if (data[0].prompt !== undefined) {
+          // Convert from turns
+          data.forEach(turn => {
+            if (turn.prompt) {
+              messagesToLoad.push({
+                role: 'user',
+                content: turn.prompt,
+                attachments: turn.attachments || [],
+                time: turn.timestamp ? new Date(turn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+              });
+            }
+            if (turn.assistant || turn.thinking || (turn.tools && turn.tools.length > 0)) {
+              messagesToLoad.push({
+                role: 'assistant',
+                content: turn.assistant,
+                thinking: turn.thinking,
+                tools: turn.tools,
+                stats: turn.stats,
+                time: turn.timestamp ? new Date(turn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+              });
+            }
+          });
+        } else {
+          messagesToLoad = data;
+        }
+      } else if (data.messages && data.messages.length > 0) {
+        messagesToLoad = data.messages;
+      }
+
+      if (messagesToLoad.length > 0) {
+        chatHistory = messagesToLoad;
+        renderSavedHistory(messagesToLoad);
       } else {
         appendSystemNotice(`Resumed session <code>${sess.id}</code>.`);
       }
@@ -1291,7 +1349,7 @@
         prompt: text,
         attachments: attachmentsToSend,
         sessionId: currentSessionId,
-        permissionMode: permissionModeSelect.value,
+        permissionMode: permissionMode,
         model: chosenModel
       };
 
@@ -1604,12 +1662,12 @@
       getStats() {
         return resultStats;
       },
-      finalize() {
+      finalize(skipVoice = false) {
         if (!rawMarkdown && toolsBox.children.length === 0) {
           proseContainer.textContent = 'Completed (no text output).';
         }
         renderFooter();
-        if (voiceModeEnabled && rawMarkdown) {
+        if (!skipVoice && voiceModeEnabled && rawMarkdown) {
           const speakBtn = footer.querySelector('.turn-speak-btn');
           speakText(rawMarkdown, speakBtn);
         }

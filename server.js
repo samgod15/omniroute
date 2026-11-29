@@ -763,7 +763,9 @@ const server = http.createServer(async (req, res) => {
   serveStaticFile(res, resolved);
 });
 
-server.listen(PORT, () => {
+// Loopback only: this server spawns the claude CLI with tool access, so LAN exposure is RCE.
+// For phone/remote access run: tailscale serve --bg --http=3000 http://127.0.0.1:3000
+server.listen(PORT, '127.0.0.1', () => {
   const routerUrl = process.env.ANTHROPIC_BASE_URL || `http://localhost:${process.env.OMNIROUTE_PORT || '20128'}`;
   console.log(`\n======================================================`);
   console.log(`🚀 Claude Code Web Studio running at: http://localhost:${PORT}`);
