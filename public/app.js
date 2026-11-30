@@ -2261,8 +2261,8 @@
         const newMode = window.CosmicWallpaper.cycleMode();
         updateCosmicButtonUI();
         const modeLabels = {
-          full: 'Galaxy (Planets, Stars & Nebula)',
-          stars: 'Starfield (Minimal Stars)',
+          full: 'Ambient (Soft light & stars)',
+          stars: 'Starfield (Stars only)',
           off: 'Disabled'
         };
         showToast(`Cosmic Wallpaper: ${modeLabels[newMode] || newMode}`);
