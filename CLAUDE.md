@@ -41,6 +41,13 @@ The repository follows a strict workflow:
 - Simple Node.js script demonstrating CLI utility pattern
 - Prints date and PowerShell tips using Node's built-in Date object
 
+## Token Efficiency
+
+- For changes under ~20 lines or single-file fixes, skip brainstorming and planning skills; just make the smallest change.
+- Use `claude-mem:smart-explore` / `smart_outline` / `smart_unfold` instead of reading whole files.
+- Check `mem-search` before re-investigating a problem that may already be solved.
+- Use the `Explore` agent for broad searches; avoid `code-review --max`/`ultra` unless asked.
+
 ## Development Philosophy
 
 - Keep projects self-contained and simple
