@@ -170,6 +170,131 @@ function saveSessionMessageTurn(sessionId, turnData) {
   }
 }
 
+// ----------------------------------------------------
+// Live runs: one entry per chat turn in flight. Output is buffered so a browser
+// that refreshes mid-turn can reattach and replay everything it missed. The CLI
+// process is not tied to the HTTP response, so closing the tab does not stop it.
+// ----------------------------------------------------
+const runs = new Map(); // key (session id, or temp key before the id is known) -> run
+
+function runEmit(run, event, data) {
+  run.events.push({ event, data });
+  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of run.listeners) {
+    if (!res.writableEnded && !res.destroyed) res.write(frame);
+  }
+}
+
+function attachRunListener(run, res) {
+  for (const { event, data } of run.events) {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+  if (run.finished) { res.end(); return; }
+  run.listeners.add(res);
+  res.on('close', () => run.listeners.delete(res));
+}
+
+function runFinish(run) {
+  run.finished = true;
+  for (const res of run.listeners) {
+    if (!res.writableEnded) res.end();
+  }
+  run.listeners.clear();
+  if (runs.get(run.key) === run) runs.delete(run.key);
+}
+
+function claudeEnv() {
+  const omniroutePort = process.env.OMNIROUTE_PORT || '20128';
+  return {
+    ...process.env,
+    ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL || `http://localhost:${omniroutePort}`,
+    ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN || 'omniroute'
+  };
+}
+
+// ----------------------------------------------------
+// Session titles: a 2-3 word topic name, not the typed text.
+// ----------------------------------------------------
+const TITLE_STOPWORDS = new Set([
+  'a', 'an', 'and', 'the', 'to', 'of', 'in', 'on', 'for', 'with', 'my', 'our', 'your', 'this',
+  'that', 'it', 'is', 'are', 'be', 'can', 'you', 'me', 'please', 'now', 'let', 'lets', 'i', 'we',
+  'so', 'do', 'how', 'what', 'why', 'make', 'help', 'need', 'want', 'some', 'just', 'from',
+  'into', 'about', 'at', 'by', 'or', 'if', 'then', 'also', 'up', 'out', 'all', 're'
+]);
+
+// Offline fallback: the first few meaningful words, Title Cased.
+function fallbackTitle(text) {
+  const words = String(text || '')
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .filter(w => w && !TITLE_STOPWORDS.has(w.toLowerCase()) && !/^\d+$/.test(w));
+  const picked = words.slice(0, 3).map(w => w.charAt(0).toUpperCase() + w.slice(1));
+  return picked.length ? picked.join(' ') : 'New Chat';
+}
+
+// Ask the model for a topic title. One short, tool-free call; falls back on any failure.
+function generateTitle(text, model) {
+  return new Promise((resolve) => {
+    const instruction =
+      'Name the topic of this request in exactly 2 or 3 words, never 1 or 4. Title Case, no punctuation, no quotes. ' +
+      'Reply with only the title.\n\nRequest:\n' + String(text).slice(0, 1200);
+    const args = ['-p', instruction, '--output-format', 'text', '--permission-mode', 'plan'];
+    if (model && model !== 'auto' && model !== '__custom__') args.push('--model', model);
+
+    let out = '';
+    let child;
+    try {
+      child = spawn(process.platform === 'win32' ? 'claude.exe' : 'claude', args, {
+        cwd: WORKSPACE_DIR,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: claudeEnv()
+      });
+    } catch (_) {
+      return resolve(fallbackTitle(text));
+    }
+    const timer = setTimeout(() => { try { child.kill(); } catch (_) {} }, 20000);
+    child.stdout.on('data', c => { out += c.toString('utf8'); });
+    child.on('error', () => { clearTimeout(timer); resolve(fallbackTitle(text)); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      // CLI warnings print before the answer, so the title is the last non-empty line
+      const line = out.split('\n').map(l => l.trim()).filter(Boolean).pop() || '';
+      const cleaned = line.replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, ' ').trim();
+      const words = cleaned ? cleaned.split(' ') : [];
+      const ok = words.length >= 1 && words.length <= 4 && cleaned.length <= 40;
+      resolve(ok ? cleaned : fallbackTitle(text));
+    });
+  });
+}
+
+// Create the sidebar entry as soon as the CLI reports its session id, so a chat
+// that is still running is already listed (and survives a refresh).
+function registerSession(id, prompt, model) {
+  const sessions = loadSessions();
+  if (sessions.some(s => s.id === id)) return;
+  const now = new Date().toISOString();
+  sessions.unshift({
+    id,
+    title: fallbackTitle(prompt),
+    titleAuto: true,
+    lastPrompt: prompt.slice(0, 45) + (prompt.length > 45 ? '...' : ''),
+    createdAt: now,
+    updatedAt: now,
+    model: model || 'auto'
+  });
+  saveSessions(sessions);
+
+  generateTitle(prompt, model).then(title => {
+    const list = loadSessions();
+    const s = list.find(x => x.id === id);
+    // Only replace the title if the user has not renamed the chat in the meantime.
+    if (s && s.titleAuto) {
+      s.title = title;
+      saveSessions(list);
+    }
+  });
+}
+
 // Helper: Read request body as JSON
 function parseJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -370,7 +495,7 @@ const server = http.createServer(async (req, res) => {
   // API: List Sessions
   // ----------------------------------------------------
   if (method === 'GET' && pathname === '/api/sessions') {
-    const sessions = loadSessions();
+    const sessions = loadSessions().map(s => ({ ...s, running: runs.has(s.id) }));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(sessions));
     return;
@@ -420,6 +545,7 @@ const server = http.createServer(async (req, res) => {
       const sess = sessions.find(s => s.id === id);
       if (sess) {
         sess.title = title.trim();
+        sess.titleAuto = false;
         sess.updatedAt = new Date().toISOString();
         saveSessions(sessions);
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -642,10 +768,6 @@ const server = http.createServer(async (req, res) => {
       'X-Accel-Buffering': 'no'
     });
 
-    const sendEvent = (event, data) => {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    };
-
     // Construct CLI arguments
     const args = [
       '-p',
@@ -675,29 +797,33 @@ const server = http.createServer(async (req, res) => {
     // Determine executable name for platform
     const claudeCmd = process.platform === 'win32' ? 'claude.exe' : 'claude';
 
-    // Auto-configure OmniRoute router environment
-    const omniroutePort = process.env.OMNIROUTE_PORT || '20128';
-    const childEnv = {
-      ...process.env,
-      ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL || `http://localhost:${omniroutePort}`,
-      ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN || 'omniroute'
+    // The run owns the output; this HTTP response is just one listener on it.
+    const run = {
+      key: sessionId || `temp_${Date.now()}`,
+      sessionId: sessionId || null,
+      prompt,
+      events: [],
+      listeners: new Set(),
+      finished: false
     };
+    runs.set(run.key, run);
+    attachRunListener(run, res);
+    runEmit(run, 'run', { prompt, sessionId: run.sessionId, model: model || 'auto', startedAt: new Date().toISOString() });
 
     let proc;
     try {
       proc = spawn(claudeCmd, args, {
         cwd: WORKSPACE_DIR,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: childEnv
+        env: claudeEnv()
       });
     } catch (err) {
-      sendEvent('error', { message: `Failed to spawn Claude: ${err.message}` });
-      res.end();
+      runEmit(run, 'error', { message: `Failed to spawn Claude: ${err.message}` });
+      runFinish(run);
       return;
     }
 
-    const currentKey = sessionId || `temp_${Date.now()}`;
-    activeProcesses.set(currentKey, proc);
+    activeProcesses.set(run.key, proc);
 
     let detectedSessionId = sessionId || null;
     let turnResultText = '';
@@ -719,11 +845,16 @@ const server = http.createServer(async (req, res) => {
         try {
           const parsed = JSON.parse(trimmed);
 
-          // Capture session ID if announced
+          // First announcement of the session id: re-key the run and list the chat now
           if (parsed.session_id && !detectedSessionId) {
             detectedSessionId = parsed.session_id;
-            activeProcesses.delete(currentKey);
+            activeProcesses.delete(run.key);
             activeProcesses.set(detectedSessionId, proc);
+            runs.delete(run.key);
+            run.key = detectedSessionId;
+            run.sessionId = detectedSessionId;
+            runs.set(run.key, run);
+            registerSession(detectedSessionId, prompt, model);
           }
 
           // Accumulate result text & stats
@@ -777,10 +908,10 @@ const server = http.createServer(async (req, res) => {
             }
           }
 
-          sendEvent('claude', parsed);
+          runEmit(run, 'claude', parsed);
         } catch (e) {
           // If not pure JSON (e.g. unrecognized model log), pass as raw
-          sendEvent('raw', { text: trimmed });
+          runEmit(run, 'raw', { text: trimmed });
         }
       }
     });
@@ -789,49 +920,34 @@ const server = http.createServer(async (req, res) => {
     proc.stderr.on('data', chunk => {
       const errText = chunk.toString('utf8');
       console.warn('[Claude STDERR]', errText);
-      sendEvent('stderr', { text: errText });
+      runEmit(run, 'stderr', { text: errText });
     });
 
     // Process completion
     proc.on('close', code => {
-      if (detectedSessionId) {
-        activeProcesses.delete(detectedSessionId);
-      } else {
-        activeProcesses.delete(currentKey);
-      }
+      activeProcesses.delete(run.key);
+      if (detectedSessionId) activeProcesses.delete(detectedSessionId);
 
       // Flush any remaining buffer line
       if (stdoutBuffer && stdoutBuffer.trim()) {
         try {
-          const parsed = JSON.parse(stdoutBuffer.trim());
-          sendEvent('claude', parsed);
+          runEmit(run, 'claude', JSON.parse(stdoutBuffer.trim()));
         } catch (_) {
-          sendEvent('raw', { text: stdoutBuffer.trim() });
+          runEmit(run, 'raw', { text: stdoutBuffer.trim() });
         }
       }
 
-      // Update saved sessions index
+      // Save the finished turn to the session index and history
       if (detectedSessionId) {
         const sessions = loadSessions();
-        const existingIdx = sessions.findIndex(s => s.id === detectedSessionId);
-        const titleSnippet = prompt.slice(0, 45) + (prompt.length > 45 ? '...' : '');
-
-        if (existingIdx >= 0) {
-          sessions[existingIdx].updatedAt = new Date().toISOString();
-          sessions[existingIdx].lastPrompt = titleSnippet;
-          if (model) sessions[existingIdx].model = model;
-        } else {
-          sessions.unshift({
-            id: detectedSessionId,
-            title: titleSnippet,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            model: model || 'auto'
-          });
+        const existing = sessions.find(s => s.id === detectedSessionId);
+        if (existing) {
+          existing.updatedAt = new Date().toISOString();
+          existing.lastPrompt = prompt.slice(0, 45) + (prompt.length > 45 ? '...' : '');
+          if (model) existing.model = model;
+          saveSessions(sessions);
         }
-        saveSessions(sessions);
 
-        // Save detailed turn into session message history
         saveSessionMessageTurn(detectedSessionId, {
           prompt,
           assistant: turnResultText || turnAssistantText,
@@ -842,27 +958,43 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      sendEvent('done', {
+      runEmit(run, 'done', {
         exitCode: code,
         sessionId: detectedSessionId,
         turnResult: turnResultText || turnAssistantText
       });
-      res.end();
+      runFinish(run);
     });
 
     proc.on('error', err => {
       console.error('[Claude Error]', err);
-      sendEvent('error', { message: err.message });
-      res.end();
+      runEmit(run, 'error', { message: err.message });
+      runFinish(run);
     });
 
-    // If client disconnects, clean up process
-    req.on('close', () => {
-      if (proc && !proc.killed) {
-        console.log('[Client Disconnect] Request closed by client');
-      }
-    });
+    // A closed browser tab detaches its listener only. The CLI keeps running
+    // until it finishes or the user presses Stop.
+    return;
+  }
 
+  // ----------------------------------------------------
+  // API: Reattach to a live run (replays what the browser missed)
+  // ----------------------------------------------------
+  if (method === 'GET' && pathname.startsWith('/api/sessions/') && pathname.endsWith('/stream')) {
+    const id = decodeURIComponent(pathname.slice('/api/sessions/'.length, -'/stream'.length));
+    const run = runs.get(id);
+    if (!run || run.finished) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'No live run for this session' }));
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    attachRunListener(run, res);
     return;
   }
 

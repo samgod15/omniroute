@@ -6,6 +6,7 @@
   'use strict';
 
   // State
+  const ACTIVE_SESSION_KEY = 'claude-web-active-session';
   let currentSessionId = null;
   let sessions = [];
   let isRunning = false;
@@ -170,6 +171,11 @@
     await checkOmniroute();
     await loadSessions();
     await loadFiles();
+
+    // Reopen the chat that was active before a refresh (and rejoin it if it is still running)
+    const savedId = localStorage.getItem(ACTIVE_SESSION_KEY);
+    const savedSess = savedId && sessions.find(s => s.id === savedId);
+    if (savedSess) selectSession(savedSess);
 
     // Check OmniRoute status periodically (every 15s)
     setInterval(checkOmniroute, 15000);
@@ -1050,7 +1056,7 @@
 
       card.innerHTML = `
         <div class="session-title-block">
-          <span class="session-title-text">${escapeHtml(sess.title || sess.lastPrompt || 'Session ' + sess.id.slice(0, 8))}</span>
+          <span class="session-title-text">${escapeHtml(sess.title || sess.lastPrompt || 'Session ' + sess.id.slice(0, 8))}</span>${sess.running ? ' <span class="status-indicator-dot running" title="Still running"></span>' : ''}
           <span class="session-meta-text">${dateStr} ${timeStr} · ${escapeHtml(sess.model || 'auto')}</span>
         </div>
         <div class="session-actions">
@@ -1148,7 +1154,18 @@
       appendSystemNotice(`Resumed session <code>${sess.id}</code>.`);
     }
 
+    localStorage.setItem(ACTIVE_SESSION_KEY, sess.id);
     promptInput.focus();
+
+    if (sess.running) {
+      // The turn is still running on the server: rejoin it instead of showing a stale transcript
+      const attached = await attachLiveRun(sess.id);
+      if (!attached) {
+        sess.running = false;
+        selectSession(sess);
+      }
+      return;
+    }
     showToast(`Loaded session: ${sess.title || sess.id.slice(0, 8)}`);
   }
 
@@ -1238,6 +1255,7 @@
     stopListening();
     closeMobileSidebar();
     currentSessionId = null;
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
     currentSessionTitle.textContent = 'New Session';
     currentSessionIdTag.textContent = 'Ready';
     clearChatUI();
@@ -1618,6 +1636,93 @@
   // ----------------------------------------------------
   // Chat Execution & Real-Time Streaming
   // ----------------------------------------------------
+  // Read an SSE response body and hand each parsed event to onEvent.
+  async function consumeStream(response, onEvent) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let currentEvent = 'message';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop(); // keep last incomplete line
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        if (trimmed.startsWith('event:')) {
+          currentEvent = trimmed.replace('event:', '').trim();
+        } else if (trimmed.startsWith('data:')) {
+          const jsonStr = trimmed.replace('data:', '').trim();
+          let data;
+          try {
+            data = JSON.parse(jsonStr);
+          } catch (err) {
+            console.warn('Failed to parse SSE data:', jsonStr);
+            continue;
+          }
+          onEvent(currentEvent, data);
+        }
+      }
+    }
+  }
+
+  // Rejoin a chat turn still running on the server (after a refresh or a tab switch).
+  // Returns false when the run has already ended, so the caller can reload the transcript.
+  async function attachLiveRun(sessionId) {
+    if (isRunning) return false;
+    setRunning(true);
+    activeAbortController = new AbortController();
+    let turn = null;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/stream`, {
+        signal: activeAbortController.signal
+      });
+      if (!response.ok) return false;
+
+      await consumeStream(response, (event, data) => {
+        if (event === 'run') {
+          // First event of every run carries the prompt; render it as the user's turn
+          appendUserMessage(data.prompt || '', []);
+          turn = createAssistantTurn();
+          messagesFeed.appendChild(turn.container);
+          scrollToBottom();
+          return;
+        }
+        if (turn) handleStreamEvent(event, data, turn);
+      });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        if (turn) turn.setStatus('Stopped by user');
+      } else if (turn) {
+        turn.showError(err.message);
+      }
+      return true;
+    } finally {
+      setRunning(false);
+      activeAbortController = null;
+      if (turn) {
+        turn.finalize();
+        chatHistory.push({
+          role: 'assistant',
+          content: turn.getFinalText(),
+          thinking: turn.getFinalThinking(),
+          tools: turn.getToolRecords(),
+          stats: turn.getStats(),
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      }
+      await loadSessions();
+      await loadFiles();
+    }
+  }
+
   async function submitPrompt() {
     stopSpeaking();
     stopListening();
@@ -1672,37 +1777,7 @@
         throw new Error(`HTTP ${response.status}: ${await response.text()}`);
       }
 
-      // Stream Server-Sent Events from Response Body
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop(); // keep last incomplete line
-
-        let currentEvent = 'message';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-
-          if (trimmed.startsWith('event:')) {
-            currentEvent = trimmed.replace('event:', '').trim();
-          } else if (trimmed.startsWith('data:')) {
-            const jsonStr = trimmed.replace('data:', '').trim();
-            try {
-              const data = JSON.parse(jsonStr);
-              handleStreamEvent(currentEvent, data, turn);
-            } catch (err) {
-              console.warn('Failed to parse SSE data:', jsonStr);
-            }
-          }
-        }
-      }
+      await consumeStream(response, (event, data) => handleStreamEvent(event, data, turn));
     } catch (err) {
       if (err.name === 'AbortError') {
         turn.setStatus('Stopped by user');
@@ -1750,9 +1825,9 @@
         if (data.session_id) {
           currentSessionId = data.session_id;
           currentSessionIdTag.textContent = data.session_id;
-          if (currentSessionTitle.textContent === 'New Session') {
-            currentSessionTitle.textContent = 'Session ' + data.session_id.slice(0, 8);
-          }
+          localStorage.setItem(ACTIVE_SESSION_KEY, data.session_id);
+          // The server lists the chat as soon as it has an id; show it now
+          loadSessions();
         }
       }
 

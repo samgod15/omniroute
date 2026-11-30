@@ -318,6 +318,12 @@ svg { flex-shrink: 0; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.session-title-block .status-indicator-dot.running {
+  display: inline-block;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
 .session-meta-text {
   font-family: var(--font-mono);
   font-size: 11px;
