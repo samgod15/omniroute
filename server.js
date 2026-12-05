@@ -284,7 +284,10 @@ function registerSession(id, prompt, model) {
   });
   saveSessions(sessions);
 
-  generateTitle(prompt, model).then(title => {
+  // shortcut: AI titles cost one model call per new chat; off unless TITLE_MODEL is set (e.g. a cheap Gemini model via OmniRoute)
+  const titleModel = process.env.TITLE_MODEL;
+  if (!titleModel) return;
+  generateTitle(prompt, titleModel).then(title => {
     const list = loadSessions();
     const s = list.find(x => x.id === id);
     // Only replace the title if the user has not renamed the chat in the meantime.
