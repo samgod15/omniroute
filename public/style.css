@@ -106,7 +106,7 @@ kbd {
   position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column;
   isolation: isolate; overflow: hidden;
 }
-.cosmic-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; opacity: 0.55; }
+.cosmic-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
 .main-workspace::before {
   content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background:
@@ -674,6 +674,90 @@ kbd {
 .toast-error { border-color: color-mix(in srgb, var(--rose) 55%, transparent); }
 .toast-success { border-color: color-mix(in srgb, var(--teal) 55%, transparent); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(12px) scale(0.97); } to { opacity: 1; transform: none; } }
+
+/* ------------------------------------------------------------------ working state, queue, /btw */
+/* Send: an amber sweep runs along the prompt box when a message goes out */
+.prompt-box { position: relative; }
+.prompt-box::after {
+  content: ''; position: absolute; left: 16px; right: 16px; top: -1px; height: 2px; border-radius: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--amber), var(--teal), transparent);
+  background-size: 50% 100%; background-repeat: no-repeat; background-position: -60% 0; opacity: 0;
+}
+.prompt-box.just-sent::after { animation: send-sweep 0.75s var(--ease-out); }
+.prompt-box.just-sent .btn-send { animation: send-kick 0.5s var(--ease-out); }
+@keyframes send-sweep { 0% { opacity: 1; background-position: -60% 0; } 100% { opacity: 0; background-position: 160% 0; } }
+@keyframes send-kick { 0% { transform: none; } 35% { transform: translateY(-5px) scale(0.92); } 100% { transform: none; } }
+
+/* While Claude works the box keeps a slow signal running along its edge */
+body.is-running .prompt-box { border-color: color-mix(in srgb, var(--amber) 35%, var(--line)); }
+body.is-running .prompt-box::before {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: conic-gradient(from var(--spin, 0deg), transparent 0 78%, var(--amber) 88%, var(--teal) 94%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: spin-var 3.2s linear infinite;
+}
+@property --spin { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+@keyframes spin-var { to { --spin: 360deg; } }
+
+/* Assistant turn while working: orbiting ring on the avatar and a thinking line */
+.turn-assistant.is-working .assistant-badge-avatar { position: relative; }
+.turn-assistant.is-working .assistant-badge-avatar::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 12px; padding: 1.5px; pointer-events: none;
+  background: conic-gradient(from var(--spin, 0deg), transparent 0 55%, var(--amber) 80%, var(--teal) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: spin-var 1.4s linear infinite;
+}
+.turn-assistant.is-working .assistant-badge-avatar svg { animation: breathe 1.8s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: scale(0.82); opacity: 0.7; } }
+.turn-assistant.is-working .assistant-prose:empty::before,
+.turn-aside.is-working .aside-body:empty::before {
+  content: 'Thinking'; display: inline-block; font-weight: 600; font-size: 14px;
+  background: linear-gradient(90deg, var(--text-faint) 0%, var(--text-faint) 35%, var(--amber) 50%, var(--text-faint) 65%, var(--text-faint) 100%);
+  background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+.turn-assistant.is-working .assistant-prose:empty::after,
+.turn-aside.is-working .aside-body:empty::after {
+  content: ''; display: inline-block; width: 22px; height: 6px; margin-left: 8px; vertical-align: middle;
+  background:
+    radial-gradient(circle, var(--amber) 2.4px, transparent 3px) 0 50% / 8px 6px no-repeat,
+    radial-gradient(circle, var(--amber) 2.4px, transparent 3px) 8px 50% / 8px 6px no-repeat,
+    radial-gradient(circle, var(--amber) 2.4px, transparent 3px) 16px 50% / 8px 6px no-repeat;
+  animation: dots 1.2s steps(4) infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes dots { 0% { clip-path: inset(0 100% 0 0); } 100% { clip-path: inset(0 -10% 0 0); } }
+
+/* Queued follow-ups */
+.queue-tray { display: flex; flex-direction: column; gap: 6px; }
+.queue-item {
+  display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 10px; border-radius: 12px;
+  background: var(--surface); border: 1px dashed color-mix(in srgb, var(--amber) 45%, var(--line));
+  font-size: 13px; animation: rise-in 0.35s var(--ease-out);
+}
+.queue-badge { flex-shrink: 0; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); }
+.queue-item:not(:first-child) .queue-badge { background: var(--surface-3); color: var(--text-faint); }
+.queue-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
+.queue-edit, .queue-remove { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--text-faint); padding: 3px 8px; border-radius: 7px; transition: color 0.2s, background 0.2s; }
+.queue-edit:hover { color: var(--text); background: var(--surface-2); }
+.queue-remove:hover { color: var(--rose); background: var(--rose-subtle); }
+
+/* /btw side answers */
+.turn-aside {
+  margin-left: 44px; padding: 12px 16px 14px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--teal) 6%, var(--surface)); border: 1px solid color-mix(in srgb, var(--teal) 30%, var(--line));
+  border-left: 3px solid var(--teal); animation: rise-in 0.4s var(--ease-out);
+  transition: opacity 0.28s var(--ease), transform 0.28s var(--ease);
+}
+.turn-aside.leaving { opacity: 0; transform: translateX(12px); }
+.aside-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.aside-tag { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--teal); }
+.aside-q { flex: 1; min-width: 0; font-size: 13px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aside-close { flex-shrink: 0; width: 22px; height: 22px; border-radius: 6px; font-size: 11px; color: var(--text-faint); }
+.aside-close:hover { background: var(--surface-2); color: var(--text); }
+.aside-body { font-size: 14px; }
+.aside-error { color: var(--rose); margin: 0; }
+@media (max-width: 768px) { .turn-aside { margin-left: 0; } }
 
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1000px) {

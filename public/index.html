@@ -335,7 +335,11 @@
             <button class="chip" data-cmd="git status">git status</button>
             <button class="chip" data-cmd="git diff">git diff</button>
             <button class="chip" data-cmd="/help">/help</button>
+            <button class="chip" data-cmd="/btw " title="Ask a quick side question, even while Claude is working">/btw</button>
           </div>
+
+          <!-- Follow-ups typed while Claude works; sent in order when it finishes -->
+          <div class="queue-tray" id="queueTray" hidden aria-live="polite"></div>
 
           <!-- Uploaded Attachments Tray -->
           <div class="attachment-tray" id="attachmentTray" style="display: none;"></div>
@@ -388,7 +392,7 @@
               <span class="dock-status-text" id="activeStatusPill">Ready</span>
             </div>
             <div class="dock-meta-right">
-              <span class="dock-shortcut"><kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Ctrl</kbd>+<kbd>M</kbd> mic</span>
+              <span class="dock-shortcut"><kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Ctrl</kbd>+<kbd>M</kbd> mic <kbd>/btw</kbd> side question</span>
             </div>
           </div>
         </div>

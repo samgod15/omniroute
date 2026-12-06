@@ -550,6 +550,78 @@ const server = http.createServer(async (req, res) => {
   }
 
   // ----------------------------------------------------
+  // API: /btw side question. One direct call to OmniRoute, no tools and no session,
+  // so it answers while a run is still going and costs a fraction of a CLI turn.
+  // ----------------------------------------------------
+  if (method === 'POST' && pathname === '/api/aside') {
+    let body;
+    try { body = await parseJsonBody(req); } catch (_) { body = {}; }
+    const question = String(body.question || '').trim().slice(0, 4000);
+    if (!question) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Type a question after /btw' }));
+      return;
+    }
+    const env = claudeEnv();
+    const picked = String(body.model || '');
+    const model = !picked || picked === 'auto' || picked === '__custom__' ? 'free-coding' : picked;
+    const context = String(body.context || '').slice(-6000);
+    const system = 'You are answering a quick side question while the user waits for a longer coding task to finish. ' +
+      'Answer briefly and directly in Markdown. You cannot run tools or see files beyond the context given.' +
+      (context ? `\n\nRecent conversation, for context:\n${context}` : '');
+    // Streams plain text back to the browser. OmniRoute's non-streaming path can stall
+    // on Gemini, so ask for SSE and forward only the text deltas.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+    req.on('close', () => { if (!res.writableEnded) controller.abort(); });
+    try {
+      const r = await fetch(env.ANTHROPIC_BASE_URL.replace(/\/+$/, '') + '/v1/messages', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'anthropic-version': '2023-06-01',
+          'Authorization': `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`
+        },
+        body: JSON.stringify({ model, max_tokens: 1200, stream: true, system, messages: [{ role: 'user', content: question }] })
+      });
+      if (!r.ok || !r.body) {
+        const data = await r.json().catch(() => ({}));
+        throw new Error((data.error && (data.error.message || data.error)) || `OmniRoute answered ${r.status}`);
+      }
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+      const decoder = new TextDecoder();
+      let buf = '';
+      for await (const chunk of r.body) {
+        buf += decoder.decode(chunk, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith('data:')) continue;
+          try {
+            const ev = JSON.parse(line.slice(5));
+            if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') res.write(ev.delta.text);
+            else if (ev.type === 'error') res.write(`\n\n_Error: ${(ev.error && ev.error.message) || 'stream error'}_`);
+          } catch (_) { /* keep-alive or partial line */ }
+        }
+      }
+      res.end();
+    } catch (err) {
+      const msg = err.name === 'AbortError' ? 'The side question timed out after 90 seconds' : String(err.message || err);
+      if (!res.headersSent) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
+      } else {
+        res.end(`\n\n_${msg}_`);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    return;
+  }
+
+  // ----------------------------------------------------
   // API: OmniRoute usage stats, aggregated from its call logs
   // ----------------------------------------------------
   if (method === 'GET' && pathname === '/api/usage') {

@@ -1723,11 +1723,150 @@
     }
   }
 
-  async function submitPrompt() {
+  // ----------------------------------------------------
+  // Follow-up queue and /btw side questions
+  // ----------------------------------------------------
+  const promptQueue = [];
+  const queueTray = document.getElementById('queueTray');
+  let drainTimer = null;
+
+  function renderQueue() {
+    if (!queueTray) return;
+    queueTray.hidden = promptQueue.length === 0;
+    queueTray.innerHTML = promptQueue.map((q, i) => `
+      <div class="queue-item">
+        <span class="queue-badge">${i === 0 ? 'Next' : 'Queued'}</span>
+        <span class="queue-text">${escapeHtml(q.text || (q.attachments.length + ' attachment(s)'))}</span>
+        <button type="button" class="queue-edit" data-i="${i}" title="Move back into the message box">Edit</button>
+        <button type="button" class="queue-remove" data-i="${i}" title="Remove from queue">✕</button>
+      </div>`).join('');
+  }
+
+  if (queueTray) {
+    queueTray.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const i = Number(btn.dataset.i);
+      const [item] = promptQueue.splice(i, 1);
+      if (item && btn.classList.contains('queue-edit')) {
+        promptInput.value = item.text;
+        promptInput.dispatchEvent(new Event('input'));
+        promptInput.focus();
+      }
+      renderQueue();
+    });
+  }
+
+  function drainQueue() {
+    clearTimeout(drainTimer);
+    if (!promptQueue.length) return;
+    // Let the finished turn settle before the next one starts
+    drainTimer = setTimeout(() => {
+      if (isRunning || !promptQueue.length) return;
+      const next = promptQueue.shift();
+      renderQueue();
+      submitPrompt(next);
+    }, 600);
+  }
+
+  function pulseSend() {
+    const box = document.querySelector('.prompt-box');
+    if (!box) return;
+    box.classList.remove('just-sent');
+    void box.offsetWidth;
+    box.classList.add('just-sent');
+  }
+
+  function recentContext() {
+    const lines = [];
+    chatHistory.slice(-6).forEach(m => {
+      if (m.content) lines.push(`${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content).slice(0, 1500)}`);
+    });
+    const live = messagesFeed.querySelector('.turn-assistant.is-working .assistant-prose');
+    if (live && live.textContent.trim()) lines.push('Assistant (still working): ' + live.textContent.trim().slice(-1500));
+    return lines.join('\n\n');
+  }
+
+  async function askAside(question) {
+    welcomeScreen.style.display = 'none';
+    const card = document.createElement('div');
+    card.className = 'turn-aside is-working';
+    card.innerHTML = `
+      <div class="aside-head">
+        <span class="aside-tag">By the way</span>
+        <span class="aside-q">${escapeHtml(question)}</span>
+        <button type="button" class="aside-close" title="Dismiss">✕</button>
+      </div>
+      <div class="aside-body assistant-prose"></div>`;
+    card.querySelector('.aside-close').addEventListener('click', () => {
+      card.classList.add('leaving');
+      setTimeout(() => card.remove(), 280);
+    });
+    messagesFeed.appendChild(card);
+    scrollToBottom();
+    const body = card.querySelector('.aside-body');
+    let raw = '';
+    try {
+      const res = await fetch('/api/aside', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, context: recentContext(), model: getSelectedModel() })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        raw += decoder.decode(value, { stream: true });
+        body.innerHTML = typeof marked !== 'undefined' ? marked.parse(raw) : escapeHtml(raw);
+        scrollToBottom();
+      }
+      if (!raw.trim()) body.textContent = 'No answer came back. Try asking again.';
+      addCopyButtonsToCodeBlocks(body);
+    } catch (err) {
+      body.innerHTML = `<p class="aside-error">Side question failed: ${escapeHtml(err.message)}</p>`;
+    } finally {
+      card.classList.remove('is-working');
+    }
+  }
+
+  async function submitPrompt(queued) {
     stopSpeaking();
     stopListening();
-    const text = promptInput.value.trim();
+    const fromQueue = queued && typeof queued === 'object' && 'text' in queued;
+    const text = fromQueue ? queued.text : promptInput.value.trim();
+
+    // /btw <question>: quick answer on the side, never touches the running task
+    const btw = !fromQueue && text.match(/^\/btw\b\s*([\s\S]*)$/i);
+    if (btw) {
+      if (!btw[1].trim()) { showToast('Type your question after /btw', 'info'); return; }
+      promptInput.value = '';
+      resetTextareaHeight();
+      pulseSend();
+      askAside(btw[1].trim());
+      return;
+    }
+
+    if (!fromQueue && isRunning) {
+      if (!text && activeAttachments.length === 0) return;
+      promptQueue.push({ text, attachments: [...activeAttachments] });
+      clearAttachments();
+      promptInput.value = '';
+      resetTextareaHeight();
+      pulseSend();
+      renderQueue();
+      showToast('Queued. It sends when Claude finishes.', 'info');
+      return;
+    }
+    if (fromQueue) {
+      activeAttachments = [...queued.attachments];
+    }
     if ((!text && activeAttachments.length === 0) || isRunning) return;
+    pulseSend();
 
     promptInput.value = '';
     resetTextareaHeight();
@@ -1867,7 +2006,7 @@
   // ----------------------------------------------------
   function createAssistantTurn() {
     const container = document.createElement('div');
-    container.className = 'turn-assistant';
+    container.className = 'turn-assistant is-working';
 
     const avatar = document.createElement('div');
     avatar.className = 'assistant-badge-avatar';
@@ -2046,6 +2185,7 @@
         return resultStats;
       },
       finalize(skipVoice = false) {
+        container.classList.remove('is-working');
         if (!rawMarkdown && toolsBox.children.length === 0) {
           proseContainer.textContent = 'Completed (no text output).';
         }
@@ -2210,6 +2350,13 @@
     stopSpeaking();
     stopListening();
     if (!isRunning) return;
+    if (promptQueue.length) {
+      const pending = promptQueue.splice(0).map(q => q.text).filter(Boolean).join('\n\n');
+      if (pending) promptInput.value = [pending, promptInput.value].filter(Boolean).join('\n\n');
+      promptInput.dispatchEvent(new Event('input'));
+      renderQueue();
+      showToast('Stopped. Queued messages are back in the box.', 'info');
+    }
     try {
       await fetch('/api/stop', {
         method: 'POST',
@@ -2229,8 +2376,15 @@
     isRunning = running;
     sendBtn.style.display = running ? 'none' : 'inline-flex';
     stopBtn.style.display = running ? 'inline-flex' : 'none';
-    promptInput.disabled = running;
+    // The box stays open while Claude works: Enter queues a follow-up, /btw asks on the side
+    promptInput.disabled = false;
+    sendBtn.style.display = 'inline-flex';
+    promptInput.placeholder = running
+      ? 'Keep typing: Enter queues a follow-up, /btw asks a quick side question'
+      : 'Ask Claude Code to build, edit or run something…';
+    document.body.classList.toggle('is-running', running);
     activeStatusPill.textContent = running ? 'Claude is working...' : 'Ready';
+    if (!running) drainQueue();
     if (statusDot) {
       statusDot.className = `status-indicator-dot ${running ? 'running' : 'idle'}`;
     }
@@ -2256,7 +2410,7 @@
   // ----------------------------------------------------
   function bindEvents() {
     // Send on button click
-    sendBtn.addEventListener('click', submitPrompt);
+    sendBtn.addEventListener('click', () => submitPrompt());
 
     // Stop on button click
     stopBtn.addEventListener('click', stopExecution);
@@ -2322,11 +2476,11 @@
       const mode = window.CosmicWallpaper.getMode();
       cosmicToggleBtn.classList.toggle('active', mode !== 'off');
       if (cosmicToggleLabel) {
-        if (mode === 'full') cosmicToggleLabel.textContent = 'Cosmos';
-        else if (mode === 'stars') cosmicToggleLabel.textContent = 'Stars';
+        if (mode === 'full') cosmicToggleLabel.textContent = 'Signals';
+        else if (mode === 'stars') cosmicToggleLabel.textContent = 'Traces';
         else cosmicToggleLabel.textContent = 'Off';
       }
-      cosmicToggleBtn.title = `Cosmic Live Wallpaper: ${mode === 'full' ? 'Galaxy (Full)' : mode === 'stars' ? 'Starfield' : 'Off'} (Click to cycle)`;
+      cosmicToggleBtn.title = `Live background: ${mode === 'full' ? 'Signals' : mode === 'stars' ? 'Traces only' : 'Off'} (Click to cycle)`;
     }
 
     if (cosmicToggleBtn) {
@@ -2336,11 +2490,11 @@
         const newMode = window.CosmicWallpaper.cycleMode();
         updateCosmicButtonUI();
         const modeLabels = {
-          full: 'Ambient (Soft light & stars)',
-          stars: 'Starfield (Stars only)',
+          full: 'Signals (traces and pulses)',
+          stars: 'Traces only',
           off: 'Disabled'
         };
-        showToast(`Cosmic Wallpaper: ${modeLabels[newMode] || newMode}`);
+        showToast(`Background: ${modeLabels[newMode] || newMode}`);
       });
     }
 
