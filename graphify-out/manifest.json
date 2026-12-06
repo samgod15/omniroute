@@ -1,0 +1,182 @@
+{
+  "hdr-studio/backend/app.py": {
+    "mtime": 1795992792.657343,
+    "seen": 1796034868.5555308,
+    "ast_hash": "aac20b4f408ab711a897b80555db11ac",
+    "semantic_hash": "aac20b4f408ab711a897b80555db11ac"
+  },
+  "hdr-studio/backend/pipeline.py": {
+    "mtime": 1795992769.247249,
+    "seen": 1796034868.5555487,
+    "ast_hash": "6eb0b77ecd5ced173fa1f948142d0053",
+    "semantic_hash": "6eb0b77ecd5ced173fa1f948142d0053"
+  },
+  "hdr-studio/backend/test_api.py": {
+    "mtime": 1795987164.6780381,
+    "seen": 1796034868.5555525,
+    "ast_hash": "83a61e72bc2797b465bc14a8667caa95",
+    "semantic_hash": "83a61e72bc2797b465bc14a8667caa95"
+  },
+  "hdr-studio/backend/test_features.py": {
+    "mtime": 1795992824.9269953,
+    "seen": 1796034868.5555549,
+    "ast_hash": "a2bd1f45c76d410a8284130346ed5a1b",
+    "semantic_hash": "a2bd1f45c76d410a8284130346ed5a1b"
+  },
+  "hdr-studio/backend/test_live.py": {
+    "mtime": 1795987424.6776252,
+    "seen": 1796034868.555557,
+    "ast_hash": "6e5206ed945455a9a8168db126b0a666",
+    "semantic_hash": "6e5206ed945455a9a8168db126b0a666"
+  },
+  "hdr-studio/backend/test_pipeline.py": {
+    "mtime": 1795986989.0294313,
+    "seen": 1796034868.5555587,
+    "ast_hash": "340f2b12fcb1bcd04a297057447c8f17",
+    "semantic_hash": "340f2b12fcb1bcd04a297057447c8f17"
+  },
+  "hdr-studio/frontend/app/globals.css": {
+    "mtime": 1795993096.9183514,
+    "seen": 1796034868.55556,
+    "ast_hash": "41c2d9466926e382e119bacda2ee45a9",
+    "semantic_hash": "41c2d9466926e382e119bacda2ee45a9"
+  },
+  "hdr-studio/frontend/app/layout.tsx": {
+    "mtime": 1795990852.160768,
+    "seen": 1796034868.5555618,
+    "ast_hash": "b36e549310c353b9a232b825b758cbc3",
+    "semantic_hash": "b36e549310c353b9a232b825b758cbc3"
+  },
+  "hdr-studio/frontend/app/page.tsx": {
+    "mtime": 1795993213.239687,
+    "seen": 1796034868.555563,
+    "ast_hash": "eec37e30d015cba4766df044de5ec313",
+    "semantic_hash": "eec37e30d015cba4766df044de5ec313"
+  },
+  "hdr-studio/frontend/components/AmbientBackground.tsx": {
+    "mtime": 1795993006.6477897,
+    "seen": 1796034868.5555646,
+    "ast_hash": "1d2ffb1d08d707b75886c91de12286c4",
+    "semantic_hash": "1d2ffb1d08d707b75886c91de12286c4"
+  },
+  "hdr-studio/frontend/components/Dropzone.tsx": {
+    "mtime": 1795993006.6827185,
+    "seen": 1796034868.5555663,
+    "ast_hash": "393f5a1718b636bf1abd67ca3434e10c",
+    "semantic_hash": "393f5a1718b636bf1abd67ca3434e10c"
+  },
+  "hdr-studio/frontend/components/ExportModal.tsx": {
+    "mtime": 1795993023.8095117,
+    "seen": 1796034868.5555685,
+    "ast_hash": "604089f1781054e940edccfe6bb9a86e",
+    "semantic_hash": "604089f1781054e940edccfe6bb9a86e"
+  },
+  "hdr-studio/frontend/components/Filmstrip.tsx": {
+    "mtime": 1795993006.6647947,
+    "seen": 1796034868.5555696,
+    "ast_hash": "aa2391cdb51da0c678345b999e7d5478",
+    "semantic_hash": "aa2391cdb51da0c678345b999e7d5478"
+  },
+  "hdr-studio/frontend/components/GroupEditor.tsx": {
+    "mtime": 1795987332.565577,
+    "seen": 1796034868.5555708,
+    "ast_hash": "8c1ec10cedfd18ab71f963e47ef65bc4",
+    "semantic_hash": "8c1ec10cedfd18ab71f963e47ef65bc4"
+  },
+  "hdr-studio/frontend/components/Inspector.tsx": {
+    "mtime": 1795993213.239687,
+    "seen": 1796034868.5555725,
+    "ast_hash": "fc8e72d6ddab50862cd43bd06a38ece9",
+    "semantic_hash": "fc8e72d6ddab50862cd43bd06a38ece9"
+  },
+  "hdr-studio/frontend/components/Viewer.tsx": {
+    "mtime": 1795992970.313442,
+    "seen": 1796034868.5555737,
+    "ast_hash": "e9b4a6d451f69552ff37d929bcb584cb",
+    "semantic_hash": "e9b4a6d451f69552ff37d929bcb584cb"
+  },
+  "hdr-studio/frontend/lib/analyze.ts": {
+    "mtime": 1795992951.1931558,
+    "seen": 1796034868.5555751,
+    "ast_hash": "7eafffba0a41ff1c0f98a86d238e5bb7",
+    "semantic_hash": "7eafffba0a41ff1c0f98a86d238e5bb7"
+  },
+  "hdr-studio/frontend/lib/api.ts": {
+    "mtime": 1795992940.3050108,
+    "seen": 1796034868.5555763,
+    "ast_hash": "968e5f04a3c583d917d1f4648f728c04",
+    "semantic_hash": "968e5f04a3c583d917d1f4648f728c04"
+  },
+  "hdr-studio/frontend/lib/icons.ts": {
+    "mtime": 1795992951.1571145,
+    "seen": 1796034868.5555775,
+    "ast_hash": "dcdf5bd2ab386e088dce4b23426018ca",
+    "semantic_hash": "dcdf5bd2ab386e088dce4b23426018ca"
+  },
+  "hdr-studio/frontend/lib/presets.ts": {
+    "mtime": 1795992951.2128139,
+    "seen": 1796034868.555579,
+    "ast_hash": "0290c68346fc06daa8106211a22c2749",
+    "semantic_hash": "0290c68346fc06daa8106211a22c2749"
+  },
+  "hdr-studio/frontend/lib/zip.ts": {
+    "mtime": 1795993105.06618,
+    "seen": 1796034868.5555804,
+    "ast_hash": "62d8387d7b33e32326bc7e44da55589e",
+    "semantic_hash": "62d8387d7b33e32326bc7e44da55589e"
+  },
+  "hdr-studio/frontend/next.config.ts": {
+    "mtime": 1795988503.6191633,
+    "seen": 1796034868.5555818,
+    "ast_hash": "fea778a7506e15ff8cf5f939f3c808a3",
+    "semantic_hash": "fea778a7506e15ff8cf5f939f3c808a3"
+  },
+  "hdr-studio/frontend/package.json": {
+    "mtime": 1795992843.4320428,
+    "seen": 1796034868.555585,
+    "ast_hash": "23d572fbfd576b05b6646c91aab228ff",
+    "semantic_hash": "23d572fbfd576b05b6646c91aab228ff"
+  },
+  "hdr-studio/frontend/tsconfig.json": {
+    "mtime": 1795987188.2150438,
+    "seen": 1796034868.5555863,
+    "ast_hash": "02fc19ad21338c2ab820a70136310db4",
+    "semantic_hash": "02fc19ad21338c2ab820a70136310db4"
+  },
+  "public/app.js": {
+    "mtime": 1795989771.5676644,
+    "seen": 1796034868.5555878,
+    "ast_hash": "b80ba96936179d33433afa97d2d48fe4",
+    "semantic_hash": "b80ba96936179d33433afa97d2d48fe4"
+  },
+  "public/cosmic-wallpaper.js": {
+    "mtime": 1795856211.514389,
+    "seen": 1796034868.5555892,
+    "ast_hash": "be82ceffa4c90535228326b256ee152b",
+    "semantic_hash": "be82ceffa4c90535228326b256ee152b"
+  },
+  "public/style.css": {
+    "mtime": 1795989994.2232988,
+    "seen": 1796034868.5555906,
+    "ast_hash": "a80d86411eb0ba64e180db449d0d81fe",
+    "semantic_hash": "a80d86411eb0ba64e180db449d0d81fe"
+  },
+  "server.js": {
+    "mtime": 1795989889.727534,
+    "seen": 1796034868.5555923,
+    "ast_hash": "93cb36df6be0ae5415765522e0fc26e3",
+    "semantic_hash": "93cb36df6be0ae5415765522e0fc26e3"
+  },
+  "skills-lock.json": {
+    "mtime": 1795857055.9926622,
+    "seen": 1796034868.5555933,
+    "ast_hash": "10a7d0d243441d00776aa3abb4a686ad",
+    "semantic_hash": "10a7d0d243441d00776aa3abb4a686ad"
+  },
+  "today.js": {
+    "mtime": 1795548076.8113604,
+    "seen": 1796034868.5555947,
+    "ast_hash": "e029ef2b84060892a3f5728be5c39db6",
+    "semantic_hash": "e029ef2b84060892a3f5728be5c39db6"
+  }
+}

@@ -765,25 +765,38 @@ body.is-running .prompt-box::before {
   .top-nav { padding: 0 10px; gap: 6px; }
   .top-nav-left, .top-nav-right { flex: 0 1 auto; }
   .top-nav-left { flex: 1 1 auto; }
+  .top-nav-right { display: flex; }
   .session-uuid { display: none; }
   .nav-btn span, #navMenuLabel { display: none; }
-  .nav-btn { padding: 0 9px; }
-  .view-tab { padding: 6px 11px; }
-  .messages-stream { padding: 20px 14px 30px; }
-  .hero-welcome { padding: 6vh 18px 24px; }
+  .nav-btn { padding: 8px; }
+  .view-switch { display: flex; flex: 0 0 auto; }
+  .view-tab { padding: 4px 6px; font-size: 12px; }
+  .messages-stream { padding: 12px 8px 16px; }
+  .hero-welcome { padding: 10vh 10px 12px; }
   .hero-grid { grid-template-columns: 1fr; }
-  .command-dock { padding: 0 10px 10px; }
+  .hero-card { padding: 12px 14px; }
+  .hero-card-head { gap: 6px; }
+  .hero-title { font-size: 18px; }
+  .hero-subtitle { font-size: 13px; }
+  .command-dock { padding: 0 12px 12px; }
   .dock-meta-right { display: none; }
-  .user-message-card { max-width: 90%; }
-  .dash-inner { padding: 20px 14px 36px; }
-  .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .kpi { padding: 14px 14px 12px; }
+  .user-message-card { max-width: 92%; padding: 10px 12px; }
+  .dash-inner { padding: 14px 10px 20px; }
+  .kpi-strip { grid-template-columns: 1fr; }
+  .kpi { padding: 12px 12px 10px; }
   .kpi:nth-child(3) { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
   .kpi:nth-child(4) { border-top: 1px solid var(--line); }
   .dash-grid { grid-template-columns: 1fr; }
-  .panel { padding: 16px; }
+  .panel { padding: 14px; }
   .metric-grid { grid-template-columns: 1fr; }
-  .perm-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .perm-group { grid-template-columns: 1fr; }
+  .turn-assistant { grid-template-columns: 20px minmax(0, 1fr); gap: 10px; }
+  .turn-aside { left: 12px; right: 12px; max-width: 94vw; padding: 10px; }
+  .related-sessions { padding: 12px; margin-bottom: 12px; }
+  .chat-block-message { padding: 10px 12px; }
+  .chat-block-title { font-size: 13px; }
+  .chat-block-actions { gap: 6px; }
+  .chat-block-actions button { padding: 6px 10px; font-size: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
