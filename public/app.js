@@ -80,24 +80,6 @@
   const scrollBottomBtn = document.getElementById('scrollBottomBtn');
   const toastContainer = document.getElementById('toastContainer');
 
-  // Voice Mod Elements & State
-  const voiceModeBtn = document.getElementById('voiceModeBtn');
-  const voiceModeLabel = document.getElementById('voiceModeLabel');
-  const voiceInputBtn = document.getElementById('voiceInputBtn');
-  const voiceSelect = document.getElementById('voiceSelect');
-  let selectedVoiceURI = localStorage.getItem('claude-web-voice-uri') || 'auto';
-  let voiceModeEnabled = localStorage.getItem('claude-web-voice-mode') === 'true';
-  let isListening = false;
-  let recognitionInstance = null;
-  let silenceTimer = null;
-  let speechSessionActive = false;
-  let voiceBasePrompt = '';
-  let activeSpeakerBtn = null;
-  let isSpeaking = false;
-  let speechQueue = [];
-  let speechQueueIndex = 0;
-  let speechResumeInterval = null;
-
   // Attachment elements
   const uploadBtn = document.getElementById('uploadBtn');
   const fileUploadInput = document.getElementById('fileUploadInput');
@@ -163,7 +145,6 @@
   async function init() {
     initTheme();
     initSidebarState();
-    initVoice();
     bindEvents();
     setupTextareaAutoGrow();
     setupDropAndPaste();
@@ -182,436 +163,6 @@
   }
 
   // ----------------------------------------------------
-  // Voice Mod System (Speech-to-Text & Text-to-Speech)
-  // ----------------------------------------------------
-  function populateVoiceList() {
-    if (!voiceSelect || !window.speechSynthesis) return;
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices || voices.length === 0) return;
-
-    const currentVal = selectedVoiceURI || 'auto';
-    voiceSelect.innerHTML = '<option value="auto">Voice: Auto (Best)</option>';
-
-    // Sort voices: English first, then alphabetical
-    const sorted = [...voices].sort((a, b) => {
-      const aEn = a.lang.startsWith('en') ? 0 : 1;
-      const bEn = b.lang.startsWith('en') ? 0 : 1;
-      if (aEn !== bEn) return aEn - bEn;
-      return a.name.localeCompare(b.name);
-    });
-
-    for (const v of sorted) {
-      const opt = document.createElement('option');
-      opt.value = v.voiceURI || v.name;
-      const isNatural = v.name.includes('Natural') || v.name.includes('Neural') || v.name.includes('Online');
-      const badge = isNatural ? '⭐ ' : '';
-      opt.textContent = `${badge}${v.name} (${v.lang})`;
-      voiceSelect.appendChild(opt);
-    }
-
-    if (currentVal && Array.from(voiceSelect.options).some(o => o.value === currentVal)) {
-      voiceSelect.value = currentVal;
-    } else {
-      voiceSelect.value = 'auto';
-    }
-  }
-
-  function initVoice() {
-    updateVoiceModeUI();
-    if (window.speechSynthesis) {
-      try {
-        populateVoiceList();
-        window.speechSynthesis.getVoices();
-      } catch (_) {}
-      if (window.speechSynthesis.onvoiceschanged !== undefined) {
-        window.speechSynthesis.onvoiceschanged = () => {
-          try {
-            populateVoiceList();
-          } catch (_) {}
-        };
-      }
-    }
-  }
-
-  function updateVoiceModeUI() {
-    if (!voiceModeBtn) return;
-    voiceModeBtn.classList.toggle('active', voiceModeEnabled);
-    voiceModeBtn.title = voiceModeEnabled
-      ? 'Voice Mode: Active (Speak to Claude & listen to responses - click to turn off)'
-      : 'Voice Mode: Off (Click to speak to Claude)';
-    if (voiceModeLabel) {
-      voiceModeLabel.textContent = voiceModeEnabled ? 'Voice: On' : 'Voice';
-    }
-  }
-
-  function toggleVoiceMode() {
-    voiceModeEnabled = !voiceModeEnabled;
-    localStorage.setItem('claude-web-voice-mode', String(voiceModeEnabled));
-    updateVoiceModeUI();
-    if (voiceModeEnabled) {
-      showToast('Voice Mode ON: listening for speech...', 'info');
-      startListening();
-    } else {
-      showToast('Voice Mode OFF');
-      stopListening();
-      stopSpeaking();
-    }
-  }
-
-  async function startListening() {
-    if (isRunning) return;
-    stopSpeaking();
-
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      showToast('Speech recognition requires Google Chrome, Microsoft Edge, or Safari.', 'error');
-      return;
-    }
-
-    // Request mic access explicitly to ensure browser permission prompt appears
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach(t => t.stop());
-      } catch (permErr) {
-        console.warn('Microphone permission check failed:', permErr);
-        if (permErr.name === 'NotAllowedError' || permErr.name === 'PermissionDeniedError') {
-          showToast('Microphone access blocked. Please click the camera/mic icon in the browser address bar to allow.', 'error');
-          stopListening();
-          return;
-        }
-      }
-    }
-
-    // Abort and recreate any existing recognition instance to prevent InvalidStateError
-    if (recognitionInstance) {
-      try {
-        recognitionInstance.onstart = null;
-        recognitionInstance.onresult = null;
-        recognitionInstance.onerror = null;
-        recognitionInstance.onend = null;
-        recognitionInstance.abort();
-      } catch (_) {}
-      recognitionInstance = null;
-    }
-
-    try {
-      recognitionInstance = new SpeechRecognition();
-      recognitionInstance.continuous = true;
-      recognitionInstance.interimResults = true;
-      recognitionInstance.lang = navigator.language || 'en-US';
-
-      voiceBasePrompt = promptInput.value ? (promptInput.value.trim() + ' ') : '';
-      speechSessionActive = true;
-
-      recognitionInstance.onstart = () => {
-        isListening = true;
-        if (voiceInputBtn) {
-          voiceInputBtn.classList.add('recording');
-          voiceInputBtn.setAttribute('title', 'Listening... Click to send or stop (Ctrl+M)');
-        }
-        if (voiceModeBtn) {
-          voiceModeBtn.classList.add('listening');
-        }
-        activeStatusPill.textContent = '🎙️ Listening... speak now';
-        if (statusDot) {
-          statusDot.className = 'status-indicator-dot listening';
-        }
-      };
-
-      recognitionInstance.onresult = (event) => {
-        let finalChunk = '';
-        let interimChunk = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const res = event.results[i];
-          if (res.isFinal) {
-            finalChunk += res[0].transcript;
-          } else {
-            interimChunk += res[0].transcript;
-          }
-        }
-
-        if (finalChunk) {
-          voiceBasePrompt += finalChunk.trim() + ' ';
-        }
-
-        promptInput.value = (voiceBasePrompt + interimChunk).trim();
-        promptInput.style.height = 'auto';
-        promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
-
-        // Auto-submit after 1.8s silence once user has spoken
-        if (promptInput.value.trim().length > 0) {
-          if (silenceTimer) clearTimeout(silenceTimer);
-          silenceTimer = setTimeout(() => {
-            if (isListening && promptInput.value.trim().length > 0) {
-              submitVoiceInput();
-            }
-          }, 1800);
-        }
-      };
-
-      recognitionInstance.onerror = (event) => {
-        console.warn('Speech recognition error:', event.error);
-        if (event.error === 'not-allowed') {
-          showToast('Microphone access denied. Please allow microphone in browser.', 'error');
-          stopListening();
-        } else if (event.error === 'no-speech') {
-          // Keep listening in Voice Mode
-        } else if (event.error !== 'aborted') {
-          stopListening();
-        }
-      };
-
-      recognitionInstance.onend = () => {
-        if (!speechSessionActive) {
-          stopListening();
-          return;
-        }
-
-        // If user finished speaking something, submit automatically
-        const hasText = promptInput.value.trim().length > 0;
-        if (hasText) {
-          submitVoiceInput();
-        } else if (voiceModeEnabled && !isRunning && !isSpeaking) {
-          // Restart recognition to keep listening if voice mode is active
-          try {
-            recognitionInstance.start();
-          } catch (_) {
-            stopListening();
-          }
-        } else {
-          stopListening();
-        }
-      };
-
-      recognitionInstance.start();
-    } catch (err) {
-      console.warn('Failed to start speech recognition:', err);
-      stopListening();
-      showToast('Could not start microphone: ' + (err.message || 'unknown error'), 'error');
-    }
-  }
-
-  function submitVoiceInput() {
-    if (silenceTimer) {
-      clearTimeout(silenceTimer);
-      silenceTimer = null;
-    }
-    const text = promptInput.value.trim();
-    stopListening();
-    if (text && !isRunning) {
-      submitPrompt();
-    }
-  }
-
-  function stopListening() {
-    speechSessionActive = false;
-    isListening = false;
-    if (silenceTimer) {
-      clearTimeout(silenceTimer);
-      silenceTimer = null;
-    }
-    if (voiceInputBtn) {
-      voiceInputBtn.classList.remove('recording');
-      voiceInputBtn.setAttribute('title', 'Talk to Claude (Ctrl+M)');
-    }
-    if (voiceModeBtn) {
-      voiceModeBtn.classList.remove('listening');
-    }
-    if (!isRunning) {
-      activeStatusPill.textContent = 'Ready';
-      if (statusDot) statusDot.className = 'status-indicator-dot idle';
-    }
-    if (recognitionInstance) {
-      try {
-        recognitionInstance.onstart = null;
-        recognitionInstance.onresult = null;
-        recognitionInstance.onerror = null;
-        recognitionInstance.onend = null;
-        recognitionInstance.abort();
-      } catch (_) {}
-      recognitionInstance = null;
-    }
-  }
-
-  function toggleListening() {
-    if (isListening) {
-      if (promptInput.value.trim().length > 0) {
-        submitVoiceInput();
-      } else {
-        stopListening();
-        showToast('Voice dictation stopped');
-      }
-    } else {
-      if (!voiceModeEnabled) {
-        voiceModeEnabled = true;
-        localStorage.setItem('claude-web-voice-mode', 'true');
-        updateVoiceModeUI();
-      }
-      startListening();
-      showToast('Listening... Speak to Claude', 'info');
-    }
-  }
-
-  function cleanTextForSpeech(md) {
-    if (!md) return '';
-    return md
-      .replace(/```[\s\S]*?```/g, ' code block omitted ')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/<[^>]+>/g, '')
-      .replace(/^#{1,6}\s+/gm, '')
-      .replace(/^[\*\-\+]\s+/gm, '')
-      .replace(/^\d+\.\s+/gm, '')
-      .replace(/\|[^\n]+\|/g, ' ')
-      .replace(/\*\*([^*]+)\*\*/g, '$1')
-      .replace(/\*([^*]+)\*/g, '$1')
-      .replace(/_{1,2}([^_]+)_{1,2}/g, '$1')
-      .replace(/~~([^~]+)~~/g, '$1')
-      .replace(/>\s+/g, '')
-      .replace(/https?:\/\/\S+/g, 'link')
-      .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F1E0}-\u{1F1FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  function getBestVoice() {
-    if (!window.speechSynthesis) return null;
-    const voices = window.speechSynthesis.getVoices();
-    if (!voices || voices.length === 0) return null;
-
-    if (selectedVoiceURI && selectedVoiceURI !== 'auto') {
-      const custom = voices.find(v => (v.voiceURI === selectedVoiceURI) || (v.name === selectedVoiceURI));
-      if (custom) return custom;
-    }
-
-    const preferred = voices.find(v =>
-      v.lang.startsWith('en') &&
-      (v.name.includes('Natural') || v.name.includes('Neural') || v.name.includes('Online') || v.name.includes('Google') || v.name.includes('Jenny') || v.name.includes('Samantha') || v.name.includes('Guy'))
-    );
-    if (preferred) return preferred;
-    const anyEn = voices.find(v => v.lang.startsWith('en'));
-    return anyEn || voices[0];
-  }
-
-  function splitIntoSentences(text) {
-    if (!text) return [];
-    const clean = cleanTextForSpeech(text);
-    if (!clean) return [];
-    const raw = clean.match(/[^.!?\n]+(?:[.!?]+|\n+|$)/g) || [clean];
-    const chunks = [];
-    for (let s of raw) {
-      s = s.trim();
-      if (!s) continue;
-      if (s.length > 200) {
-        const parts = s.match(/.{1,180}(?:\s+|$)/g) || [s];
-        chunks.push(...parts.map(p => p.trim()).filter(Boolean));
-      } else {
-        chunks.push(s);
-      }
-    }
-    return chunks;
-  }
-
-  function stopSpeaking() {
-    if (speechResumeInterval) {
-      clearInterval(speechResumeInterval);
-      speechResumeInterval = null;
-    }
-    speechQueue = [];
-    speechQueueIndex = 0;
-    isSpeaking = false;
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch (_) {}
-    }
-    if (activeSpeakerBtn) {
-      activeSpeakerBtn.classList.remove('speaking');
-      const span = activeSpeakerBtn.querySelector('span');
-      if (span) span.textContent = 'Read';
-      activeSpeakerBtn = null;
-    }
-  }
-
-  function speakText(rawText, btnElement = null) {
-    if (!window.speechSynthesis) return;
-    stopSpeaking();
-
-    const chunks = splitIntoSentences(rawText);
-    if (chunks.length === 0) return;
-
-    speechQueue = chunks;
-    speechQueueIndex = 0;
-    isSpeaking = true;
-
-    if (btnElement) {
-      activeSpeakerBtn = btnElement;
-      btnElement.classList.add('speaking');
-      const span = btnElement.querySelector('span');
-      if (span) span.textContent = 'Stop';
-    }
-
-    if (speechResumeInterval) clearInterval(speechResumeInterval);
-    speechResumeInterval = setInterval(() => {
-      if (window.speechSynthesis && window.speechSynthesis.speaking) {
-        window.speechSynthesis.pause();
-        window.speechSynthesis.resume();
-      } else if (!isSpeaking) {
-        clearInterval(speechResumeInterval);
-      }
-    }, 10000);
-
-    playNextSpeechChunk();
-  }
-
-  function playNextSpeechChunk() {
-    if (!isSpeaking || speechQueueIndex >= speechQueue.length) {
-      const wasSpeaking = isSpeaking;
-      stopSpeaking();
-      if (wasSpeaking && voiceModeEnabled && !isRunning) {
-        setTimeout(() => {
-          if (voiceModeEnabled && !isRunning && !isSpeaking) {
-            startListening();
-          }
-        }, 600);
-      }
-      return;
-    }
-
-    const chunk = speechQueue[speechQueueIndex++];
-    const utterance = new SpeechSynthesisUtterance(chunk);
-    const voice = getBestVoice();
-    if (voice) utterance.voice = voice;
-    utterance.rate = 1.05;
-
-    utterance.onend = () => {
-      playNextSpeechChunk();
-    };
-
-    utterance.onerror = (err) => {
-      console.warn('SpeechSynthesis chunk error:', err);
-      playNextSpeechChunk();
-    };
-
-    try {
-      window.speechSynthesis.speak(utterance);
-    } catch (e) {
-      console.warn('SpeechSynthesis speak failed:', e);
-      stopSpeaking();
-    }
-  }
-
-  function toggleSpeech(text, btnElement) {
-    if (!window.speechSynthesis) {
-      showToast('Speech synthesis not supported in this browser', 'error');
-      return;
-    }
-    if (window.speechSynthesis.speaking && activeSpeakerBtn === btnElement) {
-      stopSpeaking();
-      return;
-    }
-    speakText(text, btnElement);
-  }
 
   function initSidebarState() {
     const isMobile = window.innerWidth <= 768;
@@ -1251,8 +802,6 @@
   }
 
   function startNewSession() {
-    stopSpeaking();
-    stopListening();
     closeMobileSidebar();
     currentSessionId = null;
     localStorage.removeItem(ACTIVE_SESSION_KEY);
@@ -1269,8 +818,6 @@
   }
 
   function clearChatUI() {
-    stopSpeaking();
-    stopListening();
     messagesFeed.innerHTML = '';
   }
 
@@ -1835,8 +1382,6 @@
   }
 
   async function submitPrompt(queued) {
-    stopSpeaking();
-    stopListening();
     const fromQueue = queued && typeof queued === 'object' && 'text' in queued;
     const text = fromQueue ? queued.text : promptInput.value.trim();
 
@@ -2184,16 +1729,12 @@
       getStats() {
         return resultStats;
       },
-      finalize(skipVoice = false) {
+      finalize() {
         container.classList.remove('is-working');
         if (!rawMarkdown && toolsBox.children.length === 0) {
           proseContainer.textContent = 'Completed (no text output).';
         }
         renderFooter();
-        if (!skipVoice && voiceModeEnabled && rawMarkdown) {
-          const speakBtn = footer.querySelector('.turn-speak-btn');
-          speakText(rawMarkdown, speakBtn);
-        }
       }
     };
 
@@ -2215,24 +1756,10 @@
       footer.innerHTML = `
         <div class="turn-meta-stats">${statsHtml}</div>
         <div class="turn-meta-actions">
-          <button class="turn-speak-btn" title="Read aloud / Mute (Speech synthesis)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            </svg>
-            <span>Read</span>
-          </button>
           <span style="color: var(--emerald)">✓ Completed</span>
         </div>
       `;
 
-      const speakBtn = footer.querySelector('.turn-speak-btn');
-      if (speakBtn) {
-        speakBtn.addEventListener('click', () => {
-          toggleSpeech(rawMarkdown, speakBtn);
-        });
-      }
     }
 
     function renderMarkdown() {
@@ -2347,8 +1874,6 @@
   }
 
   async function stopExecution() {
-    stopSpeaking();
-    stopListening();
     if (!isRunning) return;
     if (promptQueue.length) {
       const pending = promptQueue.splice(0).map(q => q.text).filter(Boolean).join('\n\n');
@@ -2498,30 +2023,6 @@
       });
     }
 
-    // Voice Mode & Voice Input Toggles
-    if (voiceModeBtn) {
-      voiceModeBtn.addEventListener('click', toggleVoiceMode);
-    }
-    if (voiceInputBtn) {
-      voiceInputBtn.addEventListener('click', toggleListening);
-    }
-    if (voiceSelect) {
-      voiceSelect.addEventListener('change', () => {
-        selectedVoiceURI = voiceSelect.value;
-        localStorage.setItem('claude-web-voice-uri', selectedVoiceURI);
-        const chosen = getBestVoice();
-        const vName = chosen ? chosen.name : 'Auto (Best)';
-        showToast(`Voice set to: ${vName}`, 'info');
-        if (window.speechSynthesis) {
-          stopSpeaking();
-          const preview = new SpeechSynthesisUtterance('Voice set to ' + (chosen ? chosen.name.replace(/Microsoft |Google /g, '') : 'auto'));
-          if (chosen) preview.voice = chosen;
-          preview.rate = 1.05;
-          try { window.speechSynthesis.speak(preview); } catch (_) {}
-        }
-      });
-    }
-
     // Sidebar Toggles
     if (sidebarToggle) {
       sidebarToggle.addEventListener('click', () => toggleSidebar());
@@ -2661,16 +2162,6 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         startNewSession();
-      }
-      // Ctrl+M toggles microphone speech-to-text
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'm' && !e.shiftKey) {
-        e.preventDefault();
-        toggleListening();
-      }
-      // Ctrl+Shift+V toggles voice mode
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
-        e.preventDefault();
-        toggleVoiceMode();
       }
     });
   }

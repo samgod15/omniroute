@@ -302,13 +302,37 @@ function runFinish(run) {
   if (runs.get(run.key) === run) runs.delete(run.key);
 }
 
-function claudeEnv() {
+// The studio's runs use a lean Claude Code profile (no user plugins, hooks or
+// memory loaded), which cuts ~90k input tokens per request. Override with
+// STUDIO_CLAUDE_PROFILE, or set it to "default" to use the normal ~/.claude.
+const DEFAULT_CLAUDE_DIR = path.join(os.homedir(), '.claude');
+const LEAN_PROFILE_DIR = (() => {
+  const p = process.env.STUDIO_CLAUDE_PROFILE;
+  if (p === 'default') return null;
+  const dir = p || path.join(DEFAULT_CLAUDE_DIR, 'profiles', 'omni-free');
+  return fs.existsSync(dir) ? dir : null;
+})();
+
+// Does this config dir hold the transcript for a session id?
+function hasTranscript(configDir, sessionId) {
+  const projects = path.join(configDir, 'projects');
+  try {
+    return fs.readdirSync(projects).some(d => fs.existsSync(path.join(projects, d, `${sessionId}.jsonl`)));
+  } catch (_) { return false; }
+}
+
+function claudeEnv(sessionId) {
   const omniroutePort = process.env.OMNIROUTE_PORT || '20128';
-  return {
+  const env = {
     ...process.env,
     ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL || `http://localhost:${omniroutePort}`,
     ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN || 'omniroute'
   };
+  // Chats started before the lean profile keep resuming from the default dir.
+  const legacy = sessionId && LEAN_PROFILE_DIR &&
+    !hasTranscript(LEAN_PROFILE_DIR, sessionId) && hasTranscript(DEFAULT_CLAUDE_DIR, sessionId);
+  if (LEAN_PROFILE_DIR && !legacy) env.CLAUDE_CONFIG_DIR = LEAN_PROFILE_DIR;
+  return env;
 }
 
 // ----------------------------------------------------
@@ -453,7 +477,7 @@ function serveStaticFile(res, filePath) {
       }
       return;
     }
-    res.writeHead(200, { 'Content-Type': contentType });
+    res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' });
     res.end(data);
   });
 }
@@ -999,7 +1023,7 @@ const server = http.createServer(async (req, res) => {
       proc = spawn(claudeCmd, args, {
         cwd: WORKSPACE_DIR,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: claudeEnv()
+        env: claudeEnv(sessionId)
       });
     } catch (err) {
       runEmit(run, 'error', { message: `Failed to spawn Claude: ${err.message}` });

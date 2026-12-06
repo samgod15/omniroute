@@ -353,15 +353,6 @@
               </svg>
             </button>
 
-            <button class="icon-btn-voice" id="voiceInputBtn" title="Speech to text (Ctrl+M)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                <line x1="12" y1="19" x2="12" y2="23"></line>
-                <line x1="8" y1="23" x2="16" y2="23"></line>
-              </svg>
-            </button>
-
             <textarea
               id="promptInput"
               placeholder="Ask Claude Code to build, edit or run something…"
@@ -392,7 +383,7 @@
               <span class="dock-status-text" id="activeStatusPill">Ready</span>
             </div>
             <div class="dock-meta-right">
-              <span class="dock-shortcut"><kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Ctrl</kbd>+<kbd>M</kbd> mic <kbd>/btw</kbd> side question</span>
+              <span class="dock-shortcut"><kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>/btw</kbd> side question</span>
             </div>
           </div>
         </div>
@@ -493,35 +484,17 @@
           <p class="sheet-note" id="permNote">File edits are applied without asking. Other tools still prompt.</p>
         </section>
 
-        <!-- Voice & ambience -->
+        <!-- Background -->
         <section class="sheet-block">
-          <div class="sheet-block-head"><h3>Voice &amp; ambience</h3></div>
+          <div class="sheet-block-head"><h3>Background</h3></div>
           <div class="sheet-row">
-            <button class="nav-btn voice-btn" id="voiceModeBtn" title="Read responses aloud">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-              <span id="voiceModeLabel">Voice</span>
-            </button>
-            <button class="nav-btn cosmic-btn" id="cosmicToggleBtn" title="Toggle the live cosmic wallpaper">
+            <button class="nav-btn cosmic-btn" id="cosmicToggleBtn" title="Change the live background">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
                 <circle cx="12" cy="12" r="4.5"></circle>
                 <ellipse cx="12" cy="12" rx="10" ry="3.5" transform="rotate(-25 12 12)"></ellipse>
               </svg>
               <span id="cosmicToggleLabel">Cosmos</span>
             </button>
-          </div>
-          <div class="pill-selector sheet-field" id="voiceSelectContainer" title="Reading voice">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-              <line x1="12" y1="19" x2="12" y2="23"></line>
-            </svg>
-            <select id="voiceSelect" class="clean-select" title="Select Voice">
-              <option value="auto">Voice: Auto</option>
-            </select>
           </div>
         </section>
 
