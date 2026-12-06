@@ -121,6 +121,105 @@ async function cached(key, ttlMs, read) {
   return slot.val;
 }
 
+// ----------------------------------------------------
+// OmniRoute usage: each call log starts with a small "summary" object, so only
+// the head of each file is read. Prompt bodies never leave this function.
+// ----------------------------------------------------
+const CALL_LOG_DIR = path.join(os.homedir(), '.omniroute', 'call_logs');
+const USAGE_MAX_FILES = 1500;
+let usageCache = { at: 0, val: null };
+
+function readHead(file, bytes = 1400) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = fs.readSync(fd, buf, 0, bytes, 0);
+    return buf.toString('utf8', 0, n);
+  } finally { fs.closeSync(fd); }
+}
+
+function parseSummary(head) {
+  const str = (k) => { const m = head.match(new RegExp(`"${k}":"([^"]*)"`)); return m ? m[1] : null; };
+  const num = (k) => { const m = head.match(new RegExp(`"${k}":(-?\\d+(?:\\.\\d+)?)`)); return m ? Number(m[1]) : null; };
+  const ts = str('timestamp');
+  if (!ts) return null;
+  return {
+    t: Date.parse(ts),
+    status: num('status'),
+    model: str('model') || str('requestedModel') || 'unknown',
+    provider: str('provider') || 'unknown',
+    combo: str('comboName'),
+    duration: num('duration') || 0,
+    tin: num('in') || 0,
+    tout: num('out') || 0
+  };
+}
+
+function listCallLogs() {
+  if (!fs.existsSync(CALL_LOG_DIR)) return [];
+  const days = fs.readdirSync(CALL_LOG_DIR).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().reverse();
+  const files = [];
+  for (const day of days) {
+    const dir = path.join(CALL_LOG_DIR, day);
+    const names = fs.readdirSync(dir).filter(n => n.endsWith('.json')).sort().reverse();
+    for (const n of names) {
+      files.push(path.join(dir, n));
+      if (files.length >= USAGE_MAX_FILES) return files;
+    }
+  }
+  return files;
+}
+
+async function usageStats() {
+  if (usageCache.val && Date.now() - usageCache.at < 15000) return usageCache.val;
+  const now = Date.now();
+  const HOUR = 3600000;
+  const hours = Array.from({ length: 24 }, (_, i) => ({
+    t: Math.floor(now / HOUR) * HOUR - (23 - i) * HOUR, requests: 0, tokens: 0, errors: 0
+  }));
+  const providers = {}, models = {};
+  const recent = [];
+  let total = 0, ok = 0, tokensIn = 0, tokensOut = 0, durSum = 0, durCount = 0, combo = 0;
+
+  for (const file of listCallLogs()) {
+    let s;
+    try { s = parseSummary(readHead(file)); } catch (_) { continue; }
+    if (!s) continue;
+    const success = s.status >= 200 && s.status < 400;
+    if (recent.length < 14) recent.push(s);
+    if (now - s.t > 24 * HOUR) continue;
+    total++;
+    if (success) ok++;
+    if (s.combo) combo++;
+    tokensIn += s.tin; tokensOut += s.tout;
+    const slot = hours[23 - Math.floor((Math.floor(now / HOUR) * HOUR + HOUR - 1 - s.t) / HOUR)];
+    if (slot) { slot.requests++; slot.tokens += s.tin + s.tout; if (!success) slot.errors++; }
+    const p = providers[s.provider] || (providers[s.provider] = { requests: 0, ok: 0, tokens: 0 });
+    p.requests++; if (success) p.ok++; p.tokens += s.tin + s.tout;
+    if (success && s.duration > 0) {
+      durSum += s.duration; durCount++;
+      const m = models[s.model] || (models[s.model] = { provider: s.provider, n: 0, sum: 0 });
+      m.n++; m.sum += s.duration;
+    }
+  }
+
+  const val = {
+    window: '24h',
+    total, ok,
+    successRate: total ? ok / total : null,
+    tokensIn, tokensOut,
+    avgLatency: durCount ? Math.round(durSum / durCount) : null,
+    comboShare: total ? combo / total : null,
+    hourly: hours,
+    providers: Object.entries(providers).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.requests - a.requests),
+    latency: Object.entries(models).map(([name, v]) => ({ name, provider: v.provider, n: v.n, avg: Math.round(v.sum / v.n) }))
+      .sort((a, b) => b.n - a.n).slice(0, 8),
+    recent: recent.map(r => ({ t: r.t, status: r.status, model: r.model, provider: r.provider, combo: r.combo, duration: r.duration, tokens: r.tin + r.tout }))
+  };
+  usageCache = { at: Date.now(), val };
+  return val;
+}
+
 // Load sessions from disk
 function loadSessions() {
   try {
@@ -447,6 +546,16 @@ const server = http.createServer(async (req, res) => {
       uptime: os.uptime(),
       activeRuns: activeProcesses.size
     }));
+    return;
+  }
+
+  // ----------------------------------------------------
+  // API: OmniRoute usage stats, aggregated from its call logs
+  // ----------------------------------------------------
+  if (method === 'GET' && pathname === '/api/usage') {
+    const data = await usageStats();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(data));
     return;
   }
 

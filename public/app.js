@@ -1490,7 +1490,7 @@
 
   function getSelectedModel() {
     if (modelSelect.value === '__custom__') {
-      return customModelInput.value.trim() || 'auto/best-coding';
+      return customModelInput.value.trim() || 'free-coding';
     }
     return modelSelect.value;
   }

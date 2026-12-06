@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0c0e">
+  <meta name="theme-color" content="#12172a">
   <title>Claude Code Studio</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23da7756'><path d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/></svg>">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23f5b544'><path d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/></svg>">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 
   <!-- Markdown & Syntax Highlighting -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark-dimmed.min.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 
@@ -154,6 +154,12 @@
           </div>
         </div>
 
+        <div class="view-switch" role="tablist" aria-label="View">
+          <button type="button" class="view-tab active" id="viewChatBtn" role="tab" aria-selected="true" data-view="chat">Chat</button>
+          <button type="button" class="view-tab" id="viewUsageBtn" role="tab" aria-selected="false" data-view="usage">Usage</button>
+          <span class="view-tab-indicator" aria-hidden="true"></span>
+        </div>
+
         <div class="top-nav-right">
           <button class="nav-btn sheet-trigger" id="navMenuTrigger" aria-controls="controlSheet" aria-expanded="false" title="Control Center — or swipe right-to-left">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -180,7 +186,7 @@
             </svg>
           </div>
           <h2 class="hero-title">Claude Code Studio</h2>
-          <p class="hero-subtitle">A local development workspace with live streaming, visual diffs and host telemetry — routed through OmniRoute.</p>
+          <p class="hero-subtitle">Ask for a change, watch the tools run, review the diff. Requests go through OmniRoute on this machine, so free models answer first.</p>
 
           <div class="hero-grid">
             <div class="hero-card" data-prompt="Scan the workspace files, structure, and provide a quick executive summary">
@@ -252,6 +258,72 @@
         </button>
       </section>
 
+      <!-- Usage dashboard (dashboard.js) -->
+      <section class="dashboard-view" id="dashboardView" aria-label="OmniRoute usage" hidden>
+        <div class="dash-inner">
+          <header class="dash-head">
+            <div>
+              <h2 class="dash-title">Routing, last 24 hours</h2>
+              <p class="dash-sub" id="dashUpdated">Reading OmniRoute call logs…</p>
+            </div>
+            <button type="button" class="nav-btn" id="dashRefreshBtn" title="Refresh now">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+              <span>Refresh</span>
+            </button>
+          </header>
+
+          <div class="kpi-strip" id="kpiStrip">
+            <div class="kpi"><span class="kpi-value" data-kpi="total">0</span><span class="kpi-label">requests</span></div>
+            <div class="kpi"><span class="kpi-value" data-kpi="success">–</span><span class="kpi-label">of calls got an answer</span></div>
+            <div class="kpi"><span class="kpi-value" data-kpi="tokens">0</span><span class="kpi-label">tokens in and out</span></div>
+            <div class="kpi"><span class="kpi-value" data-kpi="latency">–</span><span class="kpi-label">average response time</span></div>
+          </div>
+
+          <section class="panel panel-route">
+            <div class="panel-head">
+              <h3>Where requests went</h3>
+              <span class="panel-note">Line width is traffic. Red share is failed calls that fell through to the next model.</span>
+            </div>
+            <div class="route-map" id="routeMap"></div>
+          </section>
+
+          <div class="dash-grid">
+            <section class="panel panel-wide">
+              <div class="panel-head">
+                <h3>Traffic by hour</h3>
+                <div class="legend"><span class="lg lg-req">Requests</span><span class="lg lg-tok">Tokens</span><span class="lg lg-err">Errors</span></div>
+              </div>
+              <div class="chart" id="trafficChart"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h3>Provider share</h3></div>
+              <div class="donut-wrap" id="providerDonut"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head"><h3>Response time by model</h3></div>
+              <div class="bars" id="latencyBars"></div>
+            </section>
+            <section class="panel panel-wide">
+              <div class="panel-head">
+                <h3>This machine</h3>
+                <div class="legend"><span class="lg lg-cpu">CPU</span><span class="lg lg-gpu">GPU</span><span class="lg lg-mem">Memory</span></div>
+              </div>
+              <div class="chart" id="hostChart"></div>
+            </section>
+          </div>
+
+          <section class="panel">
+            <div class="panel-head"><h3>Latest requests</h3></div>
+            <div class="table-scroll">
+              <table class="req-table">
+                <thead><tr><th>Time</th><th>Model</th><th>Provider</th><th class="num">Tokens</th><th class="num">Time taken</th><th>Result</th></tr></thead>
+                <tbody id="recentRows"><tr><td colspan="6" class="muted">No requests yet</td></tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <!-- Bottom Floating Command Center -->
       <footer class="command-dock">
         <div class="dock-inner">
@@ -316,7 +388,7 @@
               <span class="dock-status-text" id="activeStatusPill">Ready</span>
             </div>
             <div class="dock-meta-right">
-              <span class="dock-shortcut">Enter send · Shift+Enter newline · Ctrl+M mic · Ctrl+B sidebar</span>
+              <span class="dock-shortcut"><kbd>Enter</kbd> send <kbd>Shift</kbd>+<kbd>Enter</kbd> new line <kbd>Ctrl</kbd>+<kbd>M</kbd> mic</span>
             </div>
           </div>
         </div>
@@ -369,12 +441,11 @@
               <path d="M12 3v2M12 19v2M3 12h2M19 12h2"></path>
             </svg>
             <select id="modelSelect" class="clean-select">
-              <option value="auto/best-coding" selected>auto/best-coding</option>
-              <option value="claude-3-5-sonnet">Claude 3.5 Sonnet</option>
-              <option value="claude-3-5-haiku">Claude 3.5 Haiku</option>
-              <option value="opus">Claude Opus</option>
-              <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-              <option value="deepseek-coder">DeepSeek Coder</option>
+              <option value="free-coding" selected>free-coding (Gemini Flash, then free fallbacks)</option>
+              <option value="coding">coding (Cloudflare GLM)</option>
+              <option value="gemini/gemini-3.5-flash">Gemini 3.5 Flash only</option>
+              <option value="gemini/gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite only</option>
+              <option value="auto/best-coding">auto/best-coding (may use your paid Claude plan)</option>
               <option value="__custom__">Custom model…</option>
             </select>
             <input type="text" id="customModelInput" placeholder="model id" class="custom-model-input" style="display: none;">
@@ -532,5 +603,6 @@
 
   <script src="/cosmic-wallpaper.js"></script>
   <script src="/app.js"></script>
+  <script src="/dashboard.js"></script>
 </body>
 </html>
